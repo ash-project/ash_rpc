@@ -11,7 +11,7 @@ defmodule AshRpc.StructuredFilterTest do
   """
   use ExUnit.Case, async: false
 
-  alias AshRpc.Test.{Place, Post, Widget}
+  alias AshRpc.Test.{Place, Post, Project, Widget}
 
   @profile AshRpc.Test.Profile
 
@@ -134,6 +134,21 @@ defmodule AshRpc.StructuredFilterTest do
       error = error("list_widgets", %{"content" => %{"lessThan" => %{"priorityValue" => 9}}})
       assert error["type"] == "unknown_filter_operator"
     end
+
+    # A record sent over the wire gets its own generated id and defaults, so it
+    # can never equal a stored one.
+    test "eq with an embedded member is an invalid_filter_value at the operator's path" do
+      assert error("list_widgets", %{"content" => %{"eq" => %{"text" => %{"text" => "hello"}}}}) ==
+               %{
+                 "type" => "invalid_filter_value",
+                 "message" => "Invalid filter value",
+                 "shortMessage" => "Invalid filter value",
+                 "vars" => %{},
+                 "fields" => [],
+                 "path" => ["filter", "content", "eq"],
+                 "details" => %{"expected" => "A value of a union member that is not a record"}
+               }
+    end
   end
 
   describe "keywords and tuples" do
@@ -206,6 +221,14 @@ defmodule AshRpc.StructuredFilterTest do
       assert error["type"] == "unknown_filter_operator"
     end
 
+    test "an array of embedded resources takes isNil" do
+      with_history = Ash.create!(Project, %{history: [%{category: "a"}, %{category: "b"}]})
+      without = Ash.create!(Project, %{})
+
+      assert ids("list_projects", %{"history" => %{"isNil" => false}}) == [with_history.id]
+      assert ids("list_projects", %{"history" => %{"isNil" => true}}) == [without.id]
+    end
+
     test "a bare value on an embedded resource is unknown" do
       error = error("list_posts", %{"settings" => %{"themeName" => "dark"}})
       assert error["type"] == "unknown_filter_operator"
@@ -221,6 +244,22 @@ defmodule AshRpc.StructuredFilterTest do
 
       error = error("list_posts", %{"selfPost" => %{"eq" => %{"title" => "x"}}})
       assert error["type"] == "unknown_filter_operator"
+    end
+  end
+
+  describe "unconstrained maps" do
+    # Stored with the keys as given, so a filter value keeps its keys as sent.
+    test "eq matches the whole map, keys as sent" do
+      raw =
+        Ash.create!(Post, %{title: "raw", data: %{"someKey" => "v", "nested_key" => %{"a" => 1}}})
+
+      Ash.create!(Post, %{title: "other", data: %{"someKey" => "w"}})
+
+      assert ids("list_posts", %{
+               "data" => %{"eq" => %{"someKey" => "v", "nested_key" => %{"a" => 1}}}
+             }) == [raw.id]
+
+      assert ids("list_posts", %{"data" => %{"eq" => %{"someKey" => "v"}}}) == []
     end
   end
 

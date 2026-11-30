@@ -530,6 +530,12 @@ defmodule AshRpc.FilterSortTest do
     test "has takes one element" do
       assert ledger_labels(%{"labels" => %{"has" => "c"}}) == [["c"]]
     end
+
+    test "eq takes the whole array, in order" do
+      assert ledger_labels(%{"labels" => %{"eq" => ["a", "b"]}}) == [["a", "b"]]
+      assert ledger_labels(%{"labels" => %{"eq" => ["b", "a"]}}) == []
+      assert ledger_labels(%{"labels" => %{"eq" => ["a"]}}) == []
+    end
   end
 
   describe "invalid filter shapes" do
