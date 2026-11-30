@@ -14,6 +14,7 @@ defmodule AshRpc.IntrospectionTest do
         {AshRpc.Test.Post, :read_unviewed},
         {AshRpc.Test.Comment, :offset_only},
         {AshRpc.Test.Comment, :keyset_only},
+        {AshRpc.Test.Comment, :default_limited},
         {AshRpc.Test.Post, :word_count},
         {AshRpc.Test.Catalog, :struct_summary},
         {AshRpc.Test.Catalog, :struct_summaries}
@@ -54,9 +55,15 @@ defmodule AshRpc.IntrospectionTest do
     end
   end
 
-  test "a default limit is seen on the pagination config" do
-    action = %{pagination: %Ash.Info.Manifest.Pagination{offset?: true, default_limit: 10}}
-    assert Introspection.action_has_default_limit?(action)
+  test "a default limit is seen only on an action that sets one", %{actions: actions} do
+    default_limited = actions[{AshRpc.Test.Comment, :default_limited}]
+    assert Introspection.action_requires_pagination?(default_limited)
+    assert Introspection.action_has_default_limit?(default_limited)
+
+    for name <- [:offset_only, :keyset_only] do
+      refute Introspection.action_has_default_limit?(actions[{AshRpc.Test.Comment, name}]),
+             "#{name} has no default limit"
+    end
   end
 
   test "return classification of a primitive generic action", %{manifest: m, actions: actions} do

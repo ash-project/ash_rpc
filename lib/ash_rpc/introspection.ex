@@ -70,7 +70,7 @@ defmodule AshRpc.Introspection do
   def action_has_default_limit?(action) do
     case get_pagination_config(action) do
       nil -> false
-      pagination_config -> Map.has_key?(pagination_config, :default_limit)
+      pagination_config -> not is_nil(Map.get(pagination_config, :default_limit))
     end
   end
 
