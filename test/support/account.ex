@@ -22,5 +22,32 @@ defmodule AshRpc.Test.Account do
 
   actions do
     defaults [:read, create: [:handle, :email, :embedding, :secret, :internal_notes]]
+
+    # Fail the way AshAuthentication's strategies do, for the error impls.
+    action :sign_in, :boolean do
+      argument :one_time_code, :string, allow_nil?: false
+
+      run fn _input, _context ->
+        {:error,
+         AshAuthentication.Errors.AuthenticationFailed.exception(
+           field: :one_time_code,
+           strategy: :password,
+           caused_by: %{message: "no account with handle alice"}
+         )}
+      end
+    end
+
+    action :confirm, :boolean do
+      argument :confirmation_token, :string, allow_nil?: false
+
+      run fn _input, _context ->
+        {:error,
+         AshAuthentication.Errors.InvalidToken.exception(
+           type: :confirmation,
+           field: :confirmation_token,
+           reason: "expired"
+         )}
+      end
+    end
   end
 end

@@ -121,7 +121,7 @@ formatter.
 | **Client-name resolution** | `lib/ash_rpc/client_names.ex` |
 | **Filter/sort name rewriting, filter value formatting** | `lib/ash_rpc/filter_input.ex`, `lib/ash_rpc/filter_input/invalid_value.ex` |
 | **Load-restriction normalization** | `lib/ash_rpc/load_restrictions.ex` (`normalize/1` in `parse_request`, `check!/2` from the field selector) |
-| **Error protocol + impls** | `lib/ash_rpc/error.ex` |
+| **Error protocol + impls** | `lib/ash_rpc/error.ex`; AshAuthentication's `AuthenticationFailed` and `InvalidToken` in `lib/ash_rpc/ash_authentication_errors.ex` (optional dep) |
 | **Error pipeline** | `lib/ash_rpc/errors.ex` (Ash errors), `error_builder.ex` (pipeline reasons), `error_formatter.ex` |
 | **Client names in error `path` / `fields`** | `lib/ash_rpc/client_path.ex` (walks a path through the decorated manifest) |
 | **Transports (optional deps)** | `lib/ash_rpc/plug.ex`, `lib/ash_rpc/channel.ex` |
@@ -176,7 +176,7 @@ from an existing file of the same kind. Formats without comment syntax need a
 | **Field selection, calculations, aggregates, nested query options, unions, load restrictions** | [features/field-selection.md](agent-docs/features/field-selection.md) | `test/field_selector_test.exs`, `test/untyped_struct_test.exs`, `test/typed_field_selection_test.exs`, `test/calculations_test.exs`, `test/aggregates_test.exs`, `test/nested_query_opts_test.exs`, `test/default_page_type_test.exs`, `test/load_restrictions_test.exs`, `test/result_output_test.exs`, `test/result_processor_test.exs`, `test/type_classification_test.exs`, `test/union_output_test.exs`, `test/keyword_tuple_test.exs`, `test/typed_struct_test.exs`, `test/generic_returns_test.exs`, `test/embedded_resources_test.exs` |
 | **Value/input formatting, declared-only output, union input, unconstrained maps, name mapping, client-name resolution** | [features/formatting.md](agent-docs/features/formatting.md) | `test/value_formatter_test.exs`, `test/declared_output_test.exs`, `test/field_formatter_test.exs`, `test/field_name_translation_test.exs`, `test/union_input_test.exs`, `test/unconstrained_map_test.exs`, `test/complex_input_test.exs`, `test/client_names_test.exs`, `test/filter_input_test.exs` |
 | **Action metadata** | [features/action-metadata.md](agent-docs/features/action-metadata.md) | `test/action_metadata_test.exs` |
-| **Errors, handlers, wire error shape** | [features/errors.md](agent-docs/features/errors.md) | `test/errors_test.exs`, `test/error_protocol_test.exs`, `test/error_builder_golden_test.exs`, `test/error_formatter_test.exs`, `test/error_redaction_test.exs` |
+| **Errors, handlers, wire error shape** | [features/errors.md](agent-docs/features/errors.md) | `test/errors_test.exs`, `test/error_protocol_test.exs`, `test/error_builder_golden_test.exs`, `test/error_formatter_test.exs`, `test/error_redaction_test.exs`, `test/ash_authentication_errors_test.exs` |
 
 ## Key Architecture Concepts
 
@@ -298,6 +298,7 @@ stacktrace and returned as `unknown_error`.
 | `invalid_identity` for a complete identity | An extra key, or a key in a non-client casing, next to the identity's keys; or a scalar identity for a composite primary key | Send exactly one identity's keys, by client name; a composite primary key as a map |
 | `get_by_not_supported` | `getBy` (an empty map included) sent to an entrypoint that declares no `get_by` fields | Remove the param, or add `get_by` to the entrypoint |
 | `UndefinedFunctionError` on `AshRpc.Plug` / `AshRpc.Channel` | plug/phoenix not in the consumer's deps | They're optional deps. Add them in the consumer |
+| A failed sign-in or bad token comes back as `internal_error` | The AshAuthentication impls only compile when `ash_authentication` is in the app's deps | Add `ash_authentication` to the app's deps and recompile ash_rpc (`mix deps.compile ash_rpc --force`) |
 | `invalid_query_opts` | Query envelope on a non-relationship or to-one field, `args` mixed with query opts, `page` mixed with bare `limit`/`offset`, a bare `limit`/`offset` that is not a non-negative integer, or a relationship envelope key that isn't an envelope option (`vars.keys`, as sent) | Use the envelope only on has_many/many_to_many; pick `page` or `limit`/`offset`; send integers ≥ 0; send only `fields`/`page`/`filter`/`sort`/`limit`/`offset` by their client names |
 | `invalid_filter` | A filter statement (the param, a list entry, an `and`/`or`/`not` operand, a relationship's condition) is a string, number, boolean or null, or an `and`/`or` is empty; `path` locates it | Send a map (or a list of maps) of fields, relationships and `and`/`or`/`not` |
 | `invalid_filter_value` | An `in` given a non-list, a value an operator's own type can't cast (`isNil` takes a boolean, `contains` a string), or a value the field's type can't cast (`["a"]` for a string, `"abc"` for an integer); `path` ends at the operator, `details.expected` says what it takes. With `path` `["filter"]` and no `details.expected`: a value Ash itself rejected | Send a value of the shape the operator takes |

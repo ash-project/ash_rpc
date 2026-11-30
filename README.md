@@ -13,5 +13,6 @@ An extension decorates an `Ash.Info.Manifest` with `AshRpc.Manifest.Decorator`
 an endpoint that calls `AshRpc.run_action/4` / `AshRpc.validate_action/4`, or
 uses `AshRpc.Plug` / `AshRpc.Channel`.
 
-`plug` and `phoenix` are optional; `AshRpc.Plug` and `AshRpc.Channel` only
-compile when they are available.
+`plug`, `phoenix` and `ash_authentication` are optional; `AshRpc.Plug`,
+`AshRpc.Channel` and the `AshRpc.Error` impls for AshAuthentication's errors
+only compile when they are available.

@@ -45,6 +45,7 @@ defmodule AshRpc.MixProject do
       {:jason, "~> 1.0"},
       {:plug, "~> 1.14", optional: true},
       {:phoenix, "~> 1.7", optional: true},
+      {:ash_authentication, "~> 4.0", optional: true},
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:dialyxir, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.37", only: [:dev, :test], runtime: false},

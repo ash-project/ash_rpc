@@ -85,6 +85,12 @@ Built-in impls live in `lib/ash_rpc/error.ex`:
 | `Ash.Error.Query.InvalidFilterValue` | `invalid_filter_value` |
 | `Ash.Error.Query.UnsortableField` | `unsortable_field` |
 | `Ash.Error.Unknown.UnknownError` | `unknown_error` |
+| `AshAuthentication.Errors.AuthenticationFailed` | `authentication_failed` |
+| `AshAuthentication.Errors.InvalidToken` | `invalid_token` |
+
+The two AshAuthentication impls are in `lib/ash_rpc/ash_authentication_errors.ex`,
+behind `Code.ensure_loaded?/1` like the transports: `ash_authentication` is an
+optional dependency, so they exist only in an app that has it.
 
 Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
 
@@ -267,6 +273,14 @@ Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
 - The `Forbidden.Policy` impl always says `"forbidden"`; it never leaks a
   breakdown (`test/errors_test.exs` "the protocol impl itself never leaks a
   breakdown").
+- `authentication_failed` always says `"Authentication failed"`; its
+  `caused_by` (why sign-in failed) never reaches the client, so the response
+  can't tell an unknown account from a wrong password. `invalid_token`'s
+  message names the token type and, when there is one, the reason
+  (`"Invalid confirmation token: expired"`). Both name their `field` for the
+  client like any other error: a failed action argument takes its client name
+  (`test/ash_authentication_errors_test.exs`, rows `sign_in_account` and
+  `confirm_account`).
 - An extension or app adds its own impls with `defimpl AshRpc.Error, for: …`
   (`test/errors_test.exs` "custom AshRpc.Error impls are used").
 

@@ -122,6 +122,8 @@ defmodule AshRpc.Test.ManifestBuilder do
     # Private attributes and vectors
     {"create_account", AshRpc.Test.Account, :create},
     {"list_accounts", AshRpc.Test.Account, :read},
+    {"sign_in_account", AshRpc.Test.Account, :sign_in},
+    {"confirm_account", AshRpc.Test.Account, :confirm},
     # Unions
     {"create_widget", AshRpc.Test.Widget, :create},
     {"list_widgets", AshRpc.Test.Widget, :read},
