@@ -110,6 +110,37 @@ defmodule AshRpc.ClientNamesTest do
       refute ClientNames.type_named?(rt, nil)
     end
   end
+
+  describe "atom input keys" do
+    # A consumer building input in Elixir passes internal names; only string
+    # keys are matched against the action's client input names.
+    test "are taken as internal names, unchecked against client names", %{rt: rts} do
+      rt = rts[:camel_case]
+
+      assert AshRpc.InputFormatter.format(%{view_count: 2, not_an_input: 1}, Post, :create, rt) ==
+               {:ok, %{view_count: 2, not_an_input: 1}}
+
+      assert AshRpc.InputFormatter.format(%{"view_count" => 2}, Post, :create, rt) ==
+               {:error, [{:unknown_input, "view_count"}]}
+    end
+
+    test "an atom union member key selects that member", %{rt: rts} do
+      rt = rts[:camel_case]
+
+      assert AshRpc.InputFormatter.format(
+               %{attachment: %{note: "hi"}},
+               AshRpc.Test.Comment,
+               :create,
+               rt
+             ) ==
+               AshRpc.InputFormatter.format(
+                 %{"attachment" => %{"note" => "hi"}},
+                 AshRpc.Test.Comment,
+                 :create,
+                 rt
+               )
+    end
+  end
 end
 
 defmodule AshRpc.ClientNamesAtomTest do

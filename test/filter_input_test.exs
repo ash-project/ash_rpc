@@ -313,6 +313,20 @@ defmodule AshRpc.FilterInputTest do
                })
     end
 
+    test "an atom key that is not a field or a boolean combinator is left for Ash", %{rt: rt} do
+      assert FilterInput.parse(rt, Post, %{title: %{eq: "a"}, not_a_field: 1}) ==
+               {%{title: %{eq: "a"}, not_a_field: 1}, []}
+    end
+
+    test "keyword and struct statements from a server-side caller pass through", %{rt: rt} do
+      statement = Ash.Filter.parse!(Post, title: "a")
+
+      assert FilterInput.parse(rt, Post, [[title: "a"], statement]) ==
+               {[[title: "a"], statement], []}
+
+      assert FilterInput.parse(rt, Post, %{"or" => [title: "a"]}) == {%{or: [title: "a"]}, []}
+    end
+
     test "nil passes through", %{rt: rt} do
       assert FilterInput.parse(rt, Post, nil) == {nil, []}
     end
@@ -381,5 +395,16 @@ defmodule AshRpc.FilterInputTest do
         assert FilterInput.split_sort_modifier(entry) == split
       end
     end
+  end
+
+  test "InvalidValue's message names the path and the reason" do
+    error =
+      AshRpc.FilterInput.InvalidValue.exception(
+        reason: :invalid_filter_statement,
+        path: [:filter, "or", 0]
+      )
+
+    assert Exception.message(error) ==
+             ~s(Invalid filter value at [:filter, "or", 0]: :invalid_filter_statement)
   end
 end

@@ -272,4 +272,17 @@ defmodule AshRpc.ResultProcessorTest do
       refute_leaked(result, ["secret1", "notes1"])
     end
   end
+
+  test "a typed-struct value given as a keyword list is extracted like a map", %{runtime: rt} do
+    type = AshRpc.Introspection.get_action!(rt, AshRpc.Test.Catalog, :task_stats).returns
+    template = [:total_count, :completed?]
+
+    assert ResultProcessor.extract_value(
+             [total_count: 10, completed?: true, is_urgent?: false],
+             type,
+             [],
+             template,
+             rt
+           ) == %{total_count: 10, completed?: true}
+  end
 end

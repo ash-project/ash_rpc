@@ -641,4 +641,46 @@ defmodule AshRpc.FieldSelectorTest do
       assert error["path"] == ["isFeatured"]
     end
   end
+
+  # A consumer calling the processor from Elixir passes internal atom names,
+  # keyword-tuple entries and atom member names, none of which come over the wire.
+  describe "from Elixir" do
+    defp process(resource, action, fields),
+      do: RequestedFieldsProcessor.process(runtime(), resource, action, fields)
+
+    test "an atom union member name selects that member" do
+      assert {:ok, {select, [], template}} =
+               process(AshRpc.Test.Comment, :read, [:id, %{attachment: [:note, %{file: [:url]}]}])
+
+      assert select == [:id, :attachment]
+      assert template == [:id, {:attachment, [:note, {:file, [:url]}]}]
+    end
+
+    test "a keyword-tuple entry selects a relationship like a map" do
+      assert process(AshRpc.Test.Post, :read, [:id, {:author, [:name]}]) ==
+               process(AshRpc.Test.Post, :read, [:id, %{author: [:name]}])
+    end
+
+    test "a keyword-tuple entry counts in the duplicate check" do
+      assert {:error, {:duplicate_field, :author, []}} =
+               process(AshRpc.Test.Post, :read, [{:author, [:name]}, {:author, [:id]}])
+    end
+
+    test "an action not in the runtime is action_not_found" do
+      assert process(AshRpc.Test.Post, :no_such_action, [:id]) ==
+               {:error, {:action_not_found, :no_such_action}}
+    end
+
+    test "an empty selection of a generic action's typed struct requires field selection" do
+      assert process(AshRpc.Test.Catalog, :task_stats, []) ==
+               {:error, {:requires_field_selection, :field_constrained_type, []}}
+    end
+
+    test "a typed-struct field selected with calculation arguments is invalid_field_format" do
+      field = %{view_count: %{args: %{}, fields: []}}
+
+      assert process(AshRpc.Test.Project, :read, [%{stats: [field]}]) ==
+               {:error, {:invalid_field_format, field, [:stats]}}
+    end
+  end
 end
