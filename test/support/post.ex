@@ -182,6 +182,17 @@ defmodule AshRpc.Test.Post do
       prepare Changes.PutAmountMetadata
     end
 
+    # Metadata whose values are a resource, a union and a recursive type.
+    read :read_with_rich_meta do
+      metadata :owner, :struct, constraints: [instance_of: AshRpc.Test.Author]
+
+      metadata :outcome, :union,
+        constraints: [types: [done: [type: :boolean], blocked_reason: [type: :string]]]
+
+      metadata :tree, AshRpc.Test.TreeNode
+      prepare Changes.PutRichMetadata
+    end
+
     create :create_with_metadata do
       accept [:title, :view_count]
       metadata :total_score, :integer, allow_nil?: false, default: 0

@@ -63,6 +63,37 @@ defmodule AshRpc.Test.Changes.PutAmountMetadata do
   end
 end
 
+defmodule AshRpc.Test.Changes.PutRichMetadata do
+  @moduledoc false
+  # An `Author` record, a union value and a two-level `TreeNode`, for
+  # `read_with_rich_meta`.
+  use Ash.Resource.Preparation
+
+  @impl true
+  def prepare(query, _opts, _context) do
+    Ash.Query.after_action(query, fn _query, records ->
+      owner = %AshRpc.Test.Author{
+        id: "6f4f4bd6-4a50-4f35-9f63-d5b0f3c6f1a1",
+        name: "Owner",
+        is_active?: false
+      }
+
+      tree = %{label: "root", children: [%{label: "leaf", children: []}]}
+
+      {:ok,
+       Enum.map(records, fn record ->
+         record
+         |> Ash.Resource.put_metadata(:owner, owner)
+         |> Ash.Resource.put_metadata(:outcome, %Ash.Union{
+           type: :blocked_reason,
+           value: "waiting"
+         })
+         |> Ash.Resource.put_metadata(:tree, tree)
+       end)}
+    end)
+  end
+end
+
 defmodule AshRpc.Test.Changes.PutMetadataOnResult do
   @moduledoc false
   use Ash.Resource.Change

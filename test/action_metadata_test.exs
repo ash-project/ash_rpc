@@ -415,6 +415,32 @@ defmodule AshRpc.ActionMetadataTest do
              }
     end
 
+    test "resource, union and recursive metadata are sent in their declared shape" do
+      post = create_post("Rich")
+
+      record = read_one("read_posts_with_rich_meta", post, ["owner", "outcome", "tree"])
+
+      # A record keeps every field its resource has in the manifest, unloaded
+      # ones as nil; a union value is one member under its client name; a
+      # recursive type is formatted at every level.
+      assert record["owner"] == %{
+               "id" => "6f4f4bd6-4a50-4f35-9f63-d5b0f3c6f1a1",
+               "name" => "Owner",
+               "isActive" => false,
+               "isProlific" => nil,
+               "postCount" => nil,
+               "posts" => nil,
+               "unviewedPosts" => nil
+             }
+
+      assert record["outcome"] == %{"blockedReason" => "waiting"}
+
+      assert record["tree"] == %{
+               "label" => "root",
+               "children" => [%{"label" => "leaf", "children" => []}]
+             }
+    end
+
     test "unconstrained-map metadata passes through verbatim on create" do
       assert %{"success" => true, "metadata" => metadata} =
                run(%{
