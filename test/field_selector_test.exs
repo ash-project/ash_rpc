@@ -541,6 +541,82 @@ defmodule AshRpc.FieldSelectorTest do
     end
   end
 
+  # Client names resolve by exact lookup in the manifest's reverse maps, so an
+  # unknown name stays a string. Checked by `String.to_existing_atom/1` after
+  # the call, not by the global atom count, which concurrent tests change.
+  describe "atom safety with a resource context" do
+    alias AshRpc.FieldProcessing.Atomizer
+
+    defp atom_exists?(name) do
+      _ = String.to_existing_atom(name)
+      true
+    rescue
+      ArgumentError -> false
+    end
+
+    defp unknown_name, do: "atomProbe#{System.unique_integer([:positive])}Field"
+
+    test "an unknown field name is unknown_field as sent and mints no atom" do
+      name = unknown_name()
+
+      assert {:error, {:unknown_field, ^name, AshRpc.Test.Post, []}} =
+               process(AshRpc.Test.Post, [name])
+
+      refute atom_exists?(name)
+      refute atom_exists?(Macro.underscore(name))
+    end
+
+    test "an unknown name nested under a relationship mints no atom" do
+      name = unknown_name()
+
+      assert {:error, {:unknown_field, ^name, AshRpc.Test.Author, [:author]}} =
+               process(AshRpc.Test.Post, [%{"author" => [name]}])
+
+      refute atom_exists?(name)
+      refute atom_exists?(Macro.underscore(name))
+    end
+
+    test "the atomizer keeps an unknown name as a string" do
+      name = unknown_name()
+
+      assert Atomizer.atomize_requested_fields(
+               ["id", "isActive", name],
+               AshRpc.Test.Author,
+               runtime()
+             ) ==
+               ["id", :is_active?, name]
+
+      refute atom_exists?(name)
+      refute atom_exists?(Macro.underscore(name))
+    end
+
+    test "a batch of 1,000 unknown names mints no atoms" do
+      names = for _ <- 1..1_000, do: unknown_name()
+
+      for name <- names do
+        assert {:error, {:unknown_field, ^name, AshRpc.Test.Post, []}} =
+                 process(AshRpc.Test.Post, [name])
+      end
+
+      refute Enum.any?(names, &(atom_exists?(&1) or atom_exists?(Macro.underscore(&1))))
+    end
+
+    test "a name longer than the 255-character atom limit is unknown_field" do
+      long = String.duplicate("a", 300)
+
+      assert {:error, {:unknown_field, ^long, AshRpc.Test.Post, []}} =
+               process(AshRpc.Test.Post, [long])
+    end
+
+    test "known client names still resolve to their fields" do
+      assert {:ok, {select, _load, _template}} =
+               process(AshRpc.Test.Author, ["name", "isActive"])
+
+      assert :name in select
+      assert :is_active? in select
+    end
+  end
+
   describe "strict field names" do
     test "an internal snake_case name under camelCase is unknown_field with the name as sent" do
       assert %{"success" => false, "errors" => [error]} = run("list_posts", ["id", "view_count"])
