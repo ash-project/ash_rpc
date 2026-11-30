@@ -128,6 +128,7 @@ Asserted in `test/calculations_test.exs`:
 
 - "a calculation without arguments is selected by name": `["id", "titleLength"]` → `%{"id" => …, "titleLength" => 11}`.
 - "a scalar calculation with arguments takes args only": `%{"excerpt" => %{"args" => %{"length" => 5}}}` → `%{"excerpt" => "Hello"}`.
+- "an explicit nil for an optional argument is accepted and reaches the load": `"omissionText" => nil` stays in the load args (`excerpt: %{length: 2, omission_text: nil}`), not dropped.
 - "a typed-map calculation takes args and fields; unselected keys are absent": `Post.scored_stats(boost:)` returns `AshRpc.Test.PostStats`; selecting `["wordCount1"]` gives `%{"scoredStats" => %{"wordCount1" => 5}}` with no `isFeatured` key.
 - "a resource-returning calculation nests relationships": `Post.self_post` loads through (`{:self_post, {%{}, [:title, author: [:name]]}}`).
 - "a member's calculation is loaded": a union-valued calculation (`Comment.attachment_echo`) loads through too when a member's selection loads something (`{:attachment_echo, {%{}, [file: [:label]]}}`).
@@ -229,6 +230,12 @@ Behaviour, all asserted in `test/nested_query_opts_test.exs`:
 - Nested filter and sort obey the entrypoint flags: `list_posts_no_filter` /
   `list_posts_no_sort` give `disabled` (the "entrypoint flags gate nested
   envelopes" describe).
+
+A bare `limit` on a relationship whose read allows both offset and keyset
+pagination follows `config :ash, :default_page_type` (default `:offset`):
+ash_rpc passes the page keys on as sent and Ash picks the type
+(`test/default_page_type_test.exs`, `async: false` because the config is
+global).
 
 Top-level `filter`, `sort` and `page` are validated in `parse_request`, not
 here; see [pipeline](pipeline.md).

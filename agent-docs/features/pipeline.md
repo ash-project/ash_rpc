@@ -373,7 +373,10 @@ array of one) takes no ordering operator. Any other operator is
 constraints applied (`Ash.Type.cast_input/3`, `apply_constraints/3`, a list
 item by item with its `nil`s kept), because Ash's `==` and `has` compare the
 value as given: a union value becomes an `%Ash.Union{}`, a keyword a keyword
-list, a tuple a tuple, as the same action input is stored. A value that fails,
+list, a tuple a tuple, as the same action input is stored; an unconstrained map
+keeps its keys as sent, and `eq` on an array takes the whole array, in order
+(`test/structured_filter_test.exs` describe "unconstrained maps";
+`test/filter_sort_test.exs` "eq takes the whole array, in order"). A value that fails,
 or a union value of a member that is a record, is `invalid_filter_value` at the
 operator (`test/structured_filter_test.exs`). A scalar is coerced as Ash
 coerces filter values (`Ash.Type.coerce/3`): no constraints, a NewType's
@@ -435,6 +438,9 @@ Allowed keys are `limit`, `offset`, `count`, `after`, `before`
 - `"page" => %{"limit" => 2, "offset" => 0, "count" => true}` on a paginated
   read returns the page shape, keys `count hasMore limit offset results type`
   ("a page on a paginated read returns the offset page shape").
+- A bare `limit` on a read that allows both offset and keyset pagination
+  follows `config :ash, :default_page_type`: `:keyset` gives a keyset page
+  (`test/default_page_type_test.exs`).
 - Bare top-level `limit` / `offset` without `page` are ignored and the result
   is a plain list ("top-level limit/offset without page are ignored and return
   a plain list").
