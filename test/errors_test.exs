@@ -31,6 +31,23 @@ defmodule AshRpc.ErrorsTest do
       }
   end
 
+  defmodule AtomVarError do
+    use Splode.Error, fields: [:kind], class: :invalid
+    def message(_error), do: "atom var"
+  end
+
+  defimpl AshRpc.Error, for: AtomVarError do
+    def to_error(e),
+      do: %{
+        message: "Too %{kind}",
+        short_message: "Atom var",
+        type: "atom_var",
+        vars: %{kind: e.kind},
+        fields: [],
+        path: []
+      }
+  end
+
   defmodule DroppingProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
     @impl AshRpc.Profile
@@ -63,6 +80,25 @@ defmodule AshRpc.ErrorsTest do
       send(self(), {:profile_handler_called, error})
       error
     end
+  end
+
+  defmodule ModuleHandler do
+    def handle_error(error, context) do
+      send(self(), {:module_handler_called, context})
+      %{error | message: "Handled: " <> error.message}
+    end
+  end
+
+  defmodule ModuleHandlerProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def error_handler(_domain), do: ModuleHandler
+  end
+
+  defmodule NoHandlerProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def error_handler(_domain), do: nil
   end
 
   defmodule CustomHintProfile do
@@ -135,6 +171,66 @@ defmodule AshRpc.ErrorsTest do
            ) == []
 
     refute_received {:profile_handler_called, _}
+  end
+
+  test "a module given as the handler is called as handle_error/2 with the context" do
+    assert [%{type: "custom", message: "Handled: boom"}] =
+             Errors.to_errors(
+               Runtime.new(ModuleHandlerProfile),
+               CustomError.exception(text: "boom"),
+               AshRpc.Test.Domain,
+               nil,
+               nil,
+               %{actor: :someone}
+             )
+
+    assert_received {:module_handler_called, %{actor: :someone}}
+  end
+
+  test "a nil handler leaves the error as the protocol built it" do
+    assert Errors.to_errors(
+             Runtime.new(NoHandlerProfile),
+             CustomError.exception(text: "boom"),
+             AshRpc.Test.Domain
+           ) == [
+             %{
+               message: "boom",
+               short_message: "Custom",
+               type: "custom",
+               vars: %{},
+               fields: [],
+               path: []
+             }
+           ]
+  end
+
+  test "an error var holding an atom is sent as a string" do
+    assert [%{vars: %{kind: "long"}}] =
+             Errors.to_errors(
+               Runtime.new(AshRpc.Test.Profile),
+               AtomVarError.exception(kind: :long)
+             )
+  end
+
+  test "failure_response/3 sends the given error maps in the client format" do
+    error = %{type: "not_found", message: "Not found", short_message: "Not found", vars: %{}}
+
+    assert AshRpc.failure_response(AshRpc.Test.Profile, [error]) == %{
+             "success" => false,
+             "errors" => [
+               %{
+                 "type" => "not_found",
+                 "message" => "Not found",
+                 "shortMessage" => "Not found",
+                 "vars" => %{}
+               }
+             ]
+           }
+
+    pascal = AshRpc.Test.ManifestBuilder.build(output_formatter: :pascal_case)
+
+    assert %{"Success" => false, "Errors" => [%{"ShortMessage" => "Not found"}]} =
+             AshRpc.failure_response(AshRpc.Test.Profile, [error], manifest: pascal)
   end
 
   test "unknown fields on non-resource types name the type kind" do
