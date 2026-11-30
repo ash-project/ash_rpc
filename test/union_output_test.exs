@@ -342,6 +342,51 @@ defmodule AshRpc.UnionOutputTest do
            ]
   end
 
+  test "unions are returned next to a calculation and an aggregate" do
+    post = Ash.create!(AshRpc.Test.Post, %{title: "Hello"})
+
+    for {body, rating, attachment} <- [
+          {"a", 2, %{url: "https://a.example"}},
+          {"b", 3, "remember"}
+        ] do
+      Ash.create!(AshRpc.Test.Comment, %{
+        body: body,
+        rating: rating,
+        post_id: post.id,
+        attachment: attachment
+      })
+    end
+
+    assert %{"success" => true, "data" => comments} =
+             run(%{
+               "action" => "list_comments",
+               "sort" => "body",
+               "fields" => [
+                 "body",
+                 "weightedRating",
+                 "postTitle",
+                 %{"attachment" => [%{"file" => ["url", "label"]}, "note"]}
+               ]
+             })
+
+    assert comments == [
+             %{
+               "body" => "a",
+               "weightedRating" => 4,
+               "postTitle" => "Hello",
+               "attachment" => %{
+                 "file" => %{"url" => "https://a.example", "label" => "file:https://a.example"}
+               }
+             },
+             %{
+               "body" => "b",
+               "weightedRating" => 6,
+               "postTitle" => "Hello",
+               "attachment" => %{"note" => "remember"}
+             }
+           ]
+  end
+
   describe "selection errors" do
     test "an unknown member is unknown_union_field" do
       for {fields, field, path} <- [

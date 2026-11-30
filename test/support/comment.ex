@@ -43,6 +43,10 @@ defmodule AshRpc.Test.Comment do
     end
   end
 
+  aggregates do
+    first :post_title, :post, :title, public?: true
+  end
+
   actions do
     defaults create: [:body, :rating, :approved, :attachment, :post_id]
 

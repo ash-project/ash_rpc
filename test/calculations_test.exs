@@ -635,6 +635,22 @@ defmodule AshRpc.CalculationsTest do
              list_posts([%{"excerpt" => %{"args" => %{"length" => 2, "omission_text" => "~"}}}])
   end
 
+  test "an explicit nil for an optional argument is accepted and reaches the load" do
+    Ash.create!(AshRpc.Test.Post, %{title: "Hello world"})
+
+    fields = [%{"excerpt" => %{"args" => %{"length" => 2, "omissionText" => nil}}}]
+
+    assert {:ok, {[], [excerpt: %{length: 2, omission_text: nil}], [:excerpt]}} =
+             AshRpc.RequestedFieldsProcessor.process(
+               AshRpc.Runtime.new(@profile),
+               AshRpc.Test.Post,
+               :read,
+               fields
+             )
+
+    assert %{"success" => true, "data" => [%{"excerpt" => "He"}]} = list_posts(fields)
+  end
+
   describe "structured calculation arguments" do
     setup do
       seed_post()
