@@ -58,7 +58,10 @@ Flow:
    nested `filter`/`sort` through `AshRpc.FilterInput`. A miss stays the
    client's string and fails as `unknown_field` (or the type's variant) with
    the name as sent: under `:camel_case`, `"view_count"` is unknown
-   (`test/field_selector_test.exs` "strict field names").
+   (`test/field_selector_test.exs` "strict field names"). A client name only
+   ever resolves to an existing atom, so a client can't grow the atom table: an unknown name, a
+   batch of them or one over the 255-character atom limit is `unknown_field`
+   and leaves no atom behind ("atom safety with a resource context").
    Type-driven recursion on `AshRpc.Introspection.classify_type/2`, the same
    dispatch `ValueFormatter` and `ResultProcessor` use (see
    [formatting](formatting.md)). The selection is applied to the action's return
@@ -412,7 +415,17 @@ Fixture entrypoints (`manifest_builder.ex`): `list_posts_allow_author`
 `list_posts_deny_author`, `list_posts_deny_nested`,
 `list_posts_deny_nested_calc`, `list_comments_allow_post` and
 `list_comments_keyset_allow_post` (`{:allow, [:post]}` on `Comment`'s `:read`
-and `:keyset_only`).
+and `:keyset_only`). Paths through other fields, on `Project` and `Widget`:
+`list_projects_deny_note_meta` (`{:deny, [:first_note_meta]}`),
+`list_projects_allow_meta_calc` and `list_projects_deny_meta_calc`
+(`[metadata: [:display_category]]`, inside an embedded resource),
+`list_projects_deny_note_meta_calc` (`[first_note_meta: [:display_category]]`,
+inside an aggregate's embedded value), `list_projects_deny_self_notes`
+(`[self: [:notes]]`, inside a calculation with args returning a resource),
+`list_widgets_allow_text_display` and `list_widgets_deny_text_display`
+(`[content: [text: [:display_text]]]`, keyed by a union member) and
+`list_widgets_deny_block_display` (`[blocks: [text: [:display_text]]]`, an
+array of unions).
 
 Rules, all in `test/load_restrictions_test.exs`:
 
@@ -429,6 +442,13 @@ Rules, all in `test/load_restrictions_test.exs`:
 - Restrictions apply inside query envelopes, offset and keyset pages,
   `count: true`, embedded resource calculations and union member calculations
   (the "query envelopes", "pagination" and "nested calculations" describes).
+- A path runs through every field on the way, not only relationships: an
+  embedded resource, an aggregate's value, a calculation returning a resource
+  (its args are kept), and a union member by name, `[content: [text:
+  [:display_text]]]`, the same in an array of unions. A nested deny there
+  leaves the field's attributes and the other members selectable (the
+  "restrictions inside …" and "restrictions keyed by a union member"
+  describes).
 
 Wire errors: `load_not_allowed` with `details.disallowedPaths`, and
 `load_denied` with `details.deniedPaths`. Paths are dotted client names, from

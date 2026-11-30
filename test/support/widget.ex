@@ -46,6 +46,19 @@ defmodule AshRpc.Test.Widget do
         ]
       ]
 
+    # An array of unions with an embedded member, for load restrictions keyed
+    # by a member inside an array.
+    attribute :blocks, {:array, :union},
+      public?: true,
+      constraints: [
+        items: [
+          types: [
+            text: [type: AshRpc.Test.TextBlock, tag: :content_type, tag_value: "text"],
+            note: [type: :string]
+          ]
+        ]
+      ]
+
     attribute :attachments, {:array, :union},
       public?: true,
       constraints: [

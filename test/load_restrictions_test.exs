@@ -523,4 +523,173 @@ defmodule AshRpc.LoadRestrictionsTest do
                "fields" => ["id", %{"firstNoteMeta" => ["displayCategory"]}]
              })
   end
+
+  describe "restrictions inside an embedded resource" do
+    test "an allowed calculation of the embedded resource is selectable" do
+      assert {:ok, request} =
+               parse(%{
+                 "action" => "list_projects_allow_meta_calc",
+                 "fields" => ["id", %{"metadata" => ["category", "displayCategory"]}]
+               })
+
+      assert request.load == [{:metadata, [:display_category]}]
+    end
+
+    test "another calculation of the embedded resource is load_not_allowed" do
+      assert {:error, {:load_not_allowed, [[:metadata, :adjusted_priority]]}} =
+               parse(%{
+                 "action" => "list_projects_allow_meta_calc",
+                 "fields" => [
+                   "id",
+                   %{
+                     "metadata" => [
+                       %{"adjustedPriority" => %{"args" => %{"multiplier" => 2}}}
+                     ]
+                   }
+                 ]
+               })
+    end
+
+    test "a denied calculation of the embedded resource is load_denied" do
+      assert {:error, {:load_denied, [[:metadata, :display_category]]}} =
+               parse(%{
+                 "action" => "list_projects_deny_meta_calc",
+                 "fields" => ["id", %{"metadata" => ["displayCategory"]}]
+               })
+    end
+
+    test "attributes of the embedded resource stay selectable under a nested deny" do
+      assert {:ok, request} =
+               parse(%{
+                 "action" => "list_projects_deny_meta_calc",
+                 "fields" => ["id", %{"metadata" => ["category"]}]
+               })
+
+      assert :metadata in request.select
+      assert request.load == []
+    end
+  end
+
+  describe "restrictions inside an aggregate holding an embedded resource" do
+    test "a denied calculation of the value is load_denied" do
+      assert {:error, {:load_denied, [[:first_note_meta, :display_category]]}} =
+               parse(%{
+                 "action" => "list_projects_deny_note_meta_calc",
+                 "fields" => ["id", %{"firstNoteMeta" => ["displayCategory"]}]
+               })
+    end
+
+    test "the aggregate stays loadable with the value's attributes" do
+      assert {:ok, request} =
+               parse(%{
+                 "action" => "list_projects_deny_note_meta_calc",
+                 "fields" => ["id", %{"firstNoteMeta" => ["category"]}]
+               })
+
+      assert request.load == [:first_note_meta]
+    end
+  end
+
+  describe "restrictions inside a calculation returning a resource" do
+    test "the calculation keeps its arguments under a nested deny" do
+      assert {:ok, request} =
+               parse(%{
+                 "action" => "list_projects_deny_self_notes",
+                 "fields" => [
+                   "id",
+                   %{"self" => %{"args" => %{"prefix" => "x"}, "fields" => ["id", "dueDate"]}}
+                 ]
+               })
+
+      assert request.load == [{:self, {%{prefix: "x"}, [:id, :due_date]}}]
+    end
+
+    test "the denied relationship of the returned resource is load_denied" do
+      assert {:error, {:load_denied, [[:self, :notes]]}} =
+               parse(%{
+                 "action" => "list_projects_deny_self_notes",
+                 "fields" => [
+                   "id",
+                   %{
+                     "self" => %{"args" => %{"prefix" => "x"}, "fields" => [%{"notes" => ["id"]}]}
+                   }
+                 ]
+               })
+    end
+  end
+
+  describe "restrictions keyed by a union member" do
+    test "the allowed member calculation is selectable" do
+      assert {:ok, request} =
+               parse(%{
+                 "action" => "list_widgets_allow_text_display",
+                 "fields" => ["id", %{"content" => [%{"text" => ["displayText"]}, "note"]}]
+               })
+
+      assert request.load == [{:content, [text: [:display_text]]}]
+    end
+
+    test "a field of another member is load_not_allowed" do
+      assert {:error, {:load_not_allowed, [[:content, :checklist, :total_items]]}} =
+               parse(%{
+                 "action" => "list_widgets_allow_text_display",
+                 "fields" => ["id", %{"content" => [%{"checklist" => ["title", "totalItems"]}]}]
+               })
+    end
+
+    test "a denied member calculation is load_denied" do
+      assert {:error, {:load_denied, [[:content, :text, :display_text]]}} =
+               parse(%{
+                 "action" => "list_widgets_deny_text_display",
+                 "fields" => ["id", %{"content" => [%{"text" => ["displayText"]}]}]
+               })
+    end
+
+    test "other fields and members stay selectable under a denied member calculation" do
+      assert {:ok, request} =
+               parse(%{
+                 "action" => "list_widgets_deny_text_display",
+                 "fields" => [
+                   "id",
+                   %{
+                     "content" => [
+                       %{"text" => ["text"]},
+                       %{"checklist" => ["totalItems"]},
+                       "note"
+                     ]
+                   }
+                 ]
+               })
+
+      assert request.load == [{:content, [checklist: [:total_items]]}]
+    end
+
+    test "a member calculation inside an array of unions is load_denied" do
+      assert {:error, {:load_denied, [[:blocks, :text, :display_text]]}} =
+               parse(%{
+                 "action" => "list_widgets_deny_block_display",
+                 "fields" => ["id", %{"blocks" => [%{"text" => ["displayText"]}]}]
+               })
+
+      assert {:ok, _request} =
+               parse(%{
+                 "action" => "list_widgets_deny_block_display",
+                 "fields" => ["id", %{"blocks" => [%{"text" => ["text"]}, "note"]}]
+               })
+    end
+
+    test "a denied member calculation fails on the wire, named by client names" do
+      assert %{"success" => false, "errors" => [error]} =
+               run(%{
+                 "action" => "list_widgets_deny_text_display",
+                 "fields" => ["id", %{"content" => [%{"text" => ["displayText"]}]}]
+               })
+
+      assert %{
+               "type" => "load_denied",
+               "fields" => ["content.text.displayText"],
+               "details" => %{"deniedPaths" => ["content.text.displayText"]}
+             } = error
+    end
+  end
 end
