@@ -11,6 +11,9 @@ defmodule AshRpc.IntrospectionTest do
     manifest =
       AshRpc.Test.ManifestBuilder.generate!([
         {AshRpc.Test.Post, :read},
+        {AshRpc.Test.Post, :read_unviewed},
+        {AshRpc.Test.Comment, :offset_only},
+        {AshRpc.Test.Comment, :keyset_only},
         {AshRpc.Test.Post, :word_count},
         {AshRpc.Test.Catalog, :struct_summary},
         {AshRpc.Test.Catalog, :struct_summaries}
@@ -24,6 +27,36 @@ defmodule AshRpc.IntrospectionTest do
     # Ash gives default read actions optional pagination.
     assert Introspection.action_supports_pagination?(read)
     refute Introspection.action_requires_pagination?(read)
+  end
+
+  test "offset, keyset and countable predicates on paginated actions", %{actions: actions} do
+    offset_only = actions[{AshRpc.Test.Comment, :offset_only}]
+    assert Introspection.action_supports_offset_pagination?(offset_only)
+    refute Introspection.action_supports_keyset_pagination?(offset_only)
+    assert Introspection.action_supports_countable?(offset_only)
+
+    keyset_only = actions[{AshRpc.Test.Comment, :keyset_only}]
+    refute Introspection.action_supports_offset_pagination?(keyset_only)
+    assert Introspection.action_supports_keyset_pagination?(keyset_only)
+  end
+
+  test "an unpaginated action answers false to every pagination predicate", %{actions: actions} do
+    for action <- [
+          actions[{AshRpc.Test.Post, :read_unviewed}],
+          actions[{AshRpc.Test.Post, :word_count}]
+        ] do
+      refute Introspection.action_supports_pagination?(action)
+      refute Introspection.action_supports_offset_pagination?(action)
+      refute Introspection.action_supports_keyset_pagination?(action)
+      refute Introspection.action_requires_pagination?(action)
+      refute Introspection.action_supports_countable?(action)
+      refute Introspection.action_has_default_limit?(action)
+    end
+  end
+
+  test "a default limit is seen on the pagination config" do
+    action = %{pagination: %Ash.Info.Manifest.Pagination{offset?: true, default_limit: 10}}
+    assert Introspection.action_has_default_limit?(action)
   end
 
   test "return classification of a primitive generic action", %{manifest: m, actions: actions} do
@@ -55,6 +88,8 @@ defmodule AshRpc.IntrospectionTest do
   end
 
   test "metadata helpers" do
+    metadata = %{metadata: [%{name: :total_count}]}
+    assert Introspection.get_exposed_metadata_fields(%{show_metadata: false}, metadata) == []
     refute Introspection.metadata_enabled?([])
     assert Introspection.metadata_enabled?([:x])
   end

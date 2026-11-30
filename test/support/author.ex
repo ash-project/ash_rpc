@@ -22,6 +22,10 @@ defmodule AshRpc.Test.Author do
 
   relationships do
     has_many :posts, AshRpc.Test.Post, public?: true
+
+    # Post's read_unviewed is not paginated, so this relationship's
+    # pagination is :none.
+    has_many :unviewed_posts, AshRpc.Test.Post, read_action: :read_unviewed, public?: true
   end
 
   calculations do

@@ -298,6 +298,40 @@ defmodule AshRpc.Manifest.CustomTypesTest do
     end
   end
 
+  test "a resource in declared fields that is in the manifest is accepted" do
+    fields = fn
+      Palette -> [owner: [type: AshRpc.Test.Author]]
+      _ -> nil
+    end
+
+    m =
+      [hd(project_rows()), %{resource: AshRpc.Test.Author, action: :read, config: %{}}]
+      |> ManifestBuilder.generate!()
+      |> Decorator.decorate(MappingSource, custom_type_fields: fields)
+
+    assert %Manifest.Type{kind: :resource, resource_module: AshRpc.Test.Author} =
+             field(types(m)[Palette], :owner).type
+  end
+
+  test "a NewType reached twice in declared fields is defined once" do
+    fields = fn
+      Palette -> [first: [type: AshRpc.Test.PostStats], second: [type: AshRpc.Test.PostStats]]
+      _ -> nil
+    end
+
+    m =
+      [hd(project_rows())]
+      |> ManifestBuilder.generate!()
+      |> Decorator.decorate(MappingSource, custom_type_fields: fields)
+
+    for name <- [:first, :second] do
+      assert %Manifest.Type{kind: :type_ref, module: AshRpc.Test.PostStats} =
+               field(types(m)[Palette], name).type
+    end
+
+    assert [%Manifest.Type{kind: :map}] = entries_for(m, AshRpc.Test.PostStats)
+  end
+
   test "custom_type_fields: replaces the callback" do
     fields = fn
       Palette -> [primary: [type: :string]]

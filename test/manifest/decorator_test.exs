@@ -104,10 +104,50 @@ defmodule AshRpc.Manifest.DecoratorTest do
                  end
   end
 
+  test "two action inputs formatting to one client name raise, naming the action" do
+    assert_raise AshRpc.Manifest.NameCollisionError,
+                 ~s(Client name collision in action :create_for_owner on AshRpc.Test.Post: ) <>
+                   ~s(:title and :owner_id both map to "title"),
+                 fn ->
+                   AshRpc.Test.ManifestBuilder.build(
+                     output_formatter: {__MODULE__, :owner_as_title}
+                   )
+                 end
+  end
+
+  test "two entrypoints with one wire name raise, naming the mapping source" do
+    rows =
+      for action <- [:read, :read_unviewed],
+          do: %{
+            resource: AshRpc.Test.Post,
+            action: action,
+            config: %{ash_rpc_test: %{name: "list_posts", opts: []}}
+          }
+
+    assert_raise ArgumentError,
+                 ~s(duplicate wire entrypoint name "list_posts" from AshRpc.Test.MappingSource),
+                 fn ->
+                   rows
+                   |> AshRpc.Test.ManifestBuilder.generate!()
+                   |> Decorator.decorate(AshRpc.Test.MappingSource)
+                 end
+  end
+
+  def owner_as_title(:owner_id), do: "title"
+  def owner_as_title(field), do: AshRpc.FieldFormatter.format_field_name(field, :camel_case)
+
   def shout(field), do: field |> to_string() |> String.upcase()
   def bad(_field), do: :not_a_string
   def collide(field) when field in [:id, :name], do: "same"
   def collide(field), do: to_string(field)
+
+  test "a relationship takes the pagination of its destination read action", %{manifest: m} do
+    relationships = resource(m, AshRpc.Test.Author).relationships
+
+    assert Custom.relationship_pagination(relationships[:posts]) == :mixed
+    assert Custom.relationship_pagination(relationships[:unviewed_posts]) == :none
+    assert Custom.relationship_read_action(relationships[:unviewed_posts]) == :read_unviewed
+  end
 
   test "decorate/3 is idempotent", %{manifest: m} do
     assert Decorator.decorate(m, AshRpc.Test.MappingSource) == m

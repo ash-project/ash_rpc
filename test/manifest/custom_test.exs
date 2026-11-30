@@ -43,6 +43,16 @@ defmodule AshRpc.Manifest.CustomTest do
     assert Custom.type_field_names(nil) == %{}
     assert Custom.type_member_names(nil) == %{}
     assert Custom.entrypoint_metadata_field_names(nil) == %{}
+
+    assert Custom.ash_rpc(%Manifest.Resource{}) == nil
+    assert Custom.field_names(%Manifest.Resource{}) == %{}
+    assert Custom.field_name_overrides(%Manifest.Resource{}) == %{}
+    assert Custom.argument_name_overrides(%Manifest.Resource{}, :create) == %{}
+    assert Custom.relationship_pagination(%Manifest.Relationship{}) == :none
+    assert Custom.relationship_read_action(%Manifest.Relationship{}) == nil
+    assert Custom.type_field_name_overrides(%Manifest.Type{}) == %{}
+    assert Custom.action_return_classification(%Manifest.Action{}) == nil
+    assert Custom.action_expected_input_keys(%Manifest.Action{}) == nil
   end
 
   test "readers follow the formatter, overrides used as written" do
