@@ -60,6 +60,15 @@ defmodule AshRpc.FilterInputTest do
                FilterInput.parse(rt, Post, %{"viewCount" => %{"greater_than" => 1}})
     end
 
+    test "a TypedStruct value is cast to its struct from client names", %{rt: rt} do
+      assert {%{stats: %{in: [value]}}, []} =
+               FilterInput.parse(rt, AshRpc.Test.Project, %{
+                 "stats" => %{"in" => [%{"viewCount" => 3, "allDone" => true}]}
+               })
+
+      assert %AshRpc.Test.ProjectStats{view_count: 3, all_done?: true} = value
+    end
+
     test "structured operator values take internal names", %{rt: rt} do
       # Typed map with decorated name overrides, under eq and in
       assert FilterInput.parse(rt, Post, %{

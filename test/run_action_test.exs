@@ -593,6 +593,21 @@ defmodule AshRpc.RunActionTest do
     end
   end
 
+  describe "a create that loads a to-one relationship" do
+    test "returns the created record with the selected fields of the related record" do
+      author = Ash.create!(AshRpc.Test.Author, %{name: "Ada"})
+
+      assert AshRpc.run_action(@profile, ctx(), %{
+               "action" => "create_post",
+               "input" => %{"title" => "Hello", "authorId" => author.id},
+               "fields" => ["title", %{"author" => ["id", "name"]}]
+             }) == %{
+               "success" => true,
+               "data" => %{"title" => "Hello", "author" => %{"id" => author.id, "name" => "Ada"}}
+             }
+    end
+  end
+
   describe "mutations without fields" do
     # A create or update runs and persists without a field selection; the
     # response data is then an empty map.

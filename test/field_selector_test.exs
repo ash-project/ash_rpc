@@ -752,6 +752,20 @@ defmodule AshRpc.FieldSelectorTest do
                {:error, {:requires_field_selection, :field_constrained_type, []}}
     end
 
+    test "an empty selection of an array of typed structs requires field selection" do
+      assert process(AshRpc.Test.Catalog, :task_stats_list, []) ==
+               {:error, {:requires_field_selection, :field_constrained_type, []}}
+    end
+
+    test "an empty selection on a resource read selects nothing" do
+      assert process(AshRpc.Test.Post, :read, []) == {:ok, {[], [], []}}
+    end
+
+    test "an unknown key given a nested selection on a typed-map return is unknown_field" do
+      assert process(AshRpc.Test.Post, :totals, [%{nested: [:field]}]) ==
+               {:error, {:unknown_field, :nested, "map", []}}
+    end
+
     test "a typed-struct field selected with calculation arguments is invalid_field_format" do
       field = %{view_count: %{args: %{}, fields: []}}
 

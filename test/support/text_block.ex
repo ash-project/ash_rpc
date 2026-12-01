@@ -14,5 +14,6 @@ defmodule AshRpc.Test.TextBlock do
 
   calculations do
     calculate :display_text, :string, expr("text:" <> text), public?: true
+    calculate :is_long, :boolean, expr(word_count > 10), public?: true
   end
 end

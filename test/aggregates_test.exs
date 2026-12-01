@@ -156,6 +156,17 @@ defmodule AshRpc.AggregatesTest do
 
       assert nested["fields"] == ["latestComment"]
     end
+
+    test "an unknown field selected with an empty list is unknown_field" do
+      assert %{"success" => false, "errors" => [error]} =
+               run(%{"action" => "list_posts", "fields" => [%{"latestComment" => []}]})
+
+      assert %{
+               "type" => "unknown_field",
+               "vars" => %{"field" => "latestComment"},
+               "fields" => ["latestComment"]
+             } = error
+    end
   end
 
   describe "sort and filter by aggregates" do

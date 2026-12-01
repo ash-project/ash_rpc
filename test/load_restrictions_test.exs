@@ -96,6 +96,18 @@ defmodule AshRpc.LoadRestrictionsTest do
                })
     end
 
+    # The envelope form must be answered like the plain one: enforcement rides
+    # along with field selection, not the built query's load_through.
+    test "a calculation of an embedded attribute past an allowed path is load_not_allowed" do
+      plain = ["id", %{"comments" => ["id", %{"meta" => ["displayCategory"]}]}]
+      envelope = ["id", %{"comments" => %{"fields" => ["id", %{"meta" => ["displayCategory"]}]}}]
+
+      for fields <- [plain, envelope] do
+        assert {:error, {:load_not_allowed, [[:comments, :meta, :display_category]]}} =
+                 parse(%{"action" => "list_posts_allow_nested", "fields" => fields})
+      end
+    end
+
     test "a request with no loads passes" do
       assert {:ok, request} =
                parse(%{"action" => "list_posts_allow_author", "fields" => ["id", "title"]})
@@ -629,6 +641,14 @@ defmodule AshRpc.LoadRestrictionsTest do
       assert request.load == [{:content, [text: [:display_text]]}]
     end
 
+    test "another calculation of the allowed member is load_not_allowed" do
+      assert {:error, {:load_not_allowed, [[:content, :text, :is_long]]}} =
+               parse(%{
+                 "action" => "list_widgets_allow_text_display",
+                 "fields" => ["id", %{"content" => [%{"text" => ["isLong"]}]}]
+               })
+    end
+
     test "a field of another member is load_not_allowed" do
       assert {:error, {:load_not_allowed, [[:content, :checklist, :total_items]]}} =
                parse(%{
@@ -662,6 +682,16 @@ defmodule AshRpc.LoadRestrictionsTest do
                })
 
       assert request.load == [{:content, [checklist: [:total_items]]}]
+    end
+
+    test "another calculation of the member stays loaded under a denied member calculation" do
+      assert {:ok, request} =
+               parse(%{
+                 "action" => "list_widgets_deny_text_display",
+                 "fields" => ["id", %{"content" => [%{"text" => ["text", "isLong"]}, "note"]}]
+               })
+
+      assert request.load == [{:content, [text: [:is_long]]}]
     end
 
     test "a member calculation inside an array of unions is load_denied" do

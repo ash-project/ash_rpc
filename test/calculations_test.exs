@@ -317,6 +317,14 @@ defmodule AshRpc.CalculationsTest do
            } = single_error(run(%{"action" => "totals", "fields" => ["nope"]}))
   end
 
+  test "unknown_map_field: an unknown key with a nested selection in a typed-map return" do
+    assert %{
+             "type" => "unknown_map_field",
+             "fields" => ["nope"],
+             "path" => []
+           } = single_error(run(%{"action" => "totals", "fields" => [%{"nope" => ["x"]}]}))
+  end
+
   test "duplicate_field: the same calculation requested twice with different args" do
     params = %{
       "action" => "list_posts",
@@ -564,6 +572,94 @@ defmodule AshRpc.CalculationsTest do
                "self" => %{"id" => project.id, "priority" => "medium", "dueDate" => "2030-01-01"},
                "summary" => %{"viewCount" => 42}
              }
+    end
+
+    test "relationships inside the fields are loaded on the calculated record, two levels down" do
+      project = Ash.create!(AshRpc.Test.Project, %{priority: :medium})
+      Ash.create!(AshRpc.Test.ProjectNote, %{body: "first", project_id: project.id})
+
+      self_fields = %{
+        "args" => %{"prefix" => "p"},
+        "fields" => ["id", %{"notes" => ["body", %{"project" => ["id"]}]}]
+      }
+
+      assert run(%{"action" => "get_project", "fields" => [%{"self" => self_fields}]}) == %{
+               "success" => true,
+               "data" => %{
+                 "self" => %{
+                   "id" => project.id,
+                   "notes" => [%{"body" => "first", "project" => %{"id" => project.id}}]
+                 }
+               }
+             }
+
+      assert process_project([
+               %{
+                 self: %{
+                   args: %{prefix: "p"},
+                   fields: [:id, %{notes: [:body, %{project: [:id]}]}]
+                 }
+               }
+             ]) ==
+               {:ok,
+                {[], [{:self, {%{prefix: "p"}, [:id, {:notes, [:body, {:project, [:id]}]}]}}],
+                 [self: [:id, notes: [:body, project: [:id]]]]}}
+    end
+
+    test "fields of only relationships, or only calculations, select just those" do
+      project = Ash.create!(AshRpc.Test.Project, %{due_date: ~D[2020-01-01]})
+      Ash.create!(AshRpc.Test.ProjectNote, %{body: "only", project_id: project.id})
+
+      get_self = fn fields ->
+        run(%{
+          "action" => "get_project",
+          "fields" => [%{"self" => %{"args" => %{"prefix" => "p"}, "fields" => fields}}]
+        })
+      end
+
+      assert get_self.([%{"notes" => ["body"]}]) == %{
+               "success" => true,
+               "data" => %{"self" => %{"notes" => [%{"body" => "only"}]}}
+             }
+
+      today = Date.utc_today()
+
+      assert %{"success" => true, "data" => %{"self" => self}} =
+               get_self.(["isLate", "daysLeft"])
+
+      after_today = Date.utc_today()
+
+      # The request may straddle midnight, so either day's count is accepted.
+      assert self["daysLeft"] in [
+               Date.diff(~D[2020-01-01], today),
+               Date.diff(~D[2020-01-01], after_today)
+             ]
+
+      assert Map.delete(self, "daysLeft") == %{"isLate" => true}
+    end
+
+    test "boolean and untyped-map arguments reach the load as sent" do
+      project = Ash.create!(AshRpc.Test.Project, %{priority: :medium})
+
+      params = %{
+        "action" => "get_project",
+        "fields" => [
+          %{
+            "self" => %{
+              "args" => %{"prefix" => "p", "enabled" => true, "data" => %{"nested" => "value"}},
+              "fields" => ["id"]
+            }
+          }
+        ]
+      }
+
+      assert {:ok, %AshRpc.Request{load: load}} = parse(params)
+
+      assert load == [
+               {:self, {%{prefix: "p", enabled: true, data: %{"nested" => "value"}}, [:id]}}
+             ]
+
+      assert run(params) == %{"success" => true, "data" => %{"self" => %{"id" => project.id}}}
     end
 
     test "args and fields split into a load with args and a template of fields" do

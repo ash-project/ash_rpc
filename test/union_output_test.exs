@@ -140,6 +140,31 @@ defmodule AshRpc.UnionOutputTest do
              ]
     end
 
+    test "calculations of two members selected in one map are returned for each member" do
+      %{"id" => text_id} = create!(%{"content" => %{"text" => %{"text" => "Hi"}}})
+
+      %{"id" => checklist_id} =
+        create!(%{
+          "content" => %{
+            "checklist" => %{"title" => "List", "items" => [%{"text" => "Milk"}]}
+          }
+        })
+
+      selection = %{"text" => ["text", "displayText"], "checklist" => ["title", "totalItems"]}
+
+      assert list!(["id", %{"content" => [selection]}]) ==
+               sort_by_id([
+                 %{
+                   "id" => text_id,
+                   "content" => %{"text" => %{"text" => "Hi", "displayText" => "text:Hi"}}
+                 },
+                 %{
+                   "id" => checklist_id,
+                   "content" => %{"checklist" => %{"title" => "List", "totalItems" => 1}}
+                 }
+               ])
+    end
+
     test "only the selected member fields are returned" do
       %{"id" => id} = create!(%{"content" => %{"text" => %{"text" => "Hello", "wordCount" => 2}}})
 
@@ -552,6 +577,27 @@ defmodule AshRpc.UnionOutputTest do
       assert template == [
                :id,
                content: [:note, checklist: [:title, :is_active?], text: [:text, :word_count]]
+             ]
+    end
+
+    test "calculations of two members in one map are loaded per member", %{rt: rt} do
+      assert {:ok, {select, load, template}} =
+               AshRpc.RequestedFieldsProcessor.process(rt, Widget, :read, [
+                 "id",
+                 %{
+                   "content" => [
+                     "note",
+                     %{"text" => ["text", "displayText"], "checklist" => ["title", "totalItems"]}
+                   ]
+                 }
+               ])
+
+      assert select == [:id, :content]
+      assert load == [content: [checklist: [:total_items], text: [:display_text]]]
+
+      assert template == [
+               :id,
+               content: [:note, checklist: [:title, :total_items], text: [:text, :display_text]]
              ]
     end
 

@@ -15,6 +15,8 @@ defmodule AshRpc.Test.Comment do
     attribute :body, :string, allow_nil?: false, public?: true
     attribute :rating, :integer, public?: true
     attribute :approved, :boolean, default: false, allow_nil?: false, public?: true
+    # An embedded resource with a calculation (`display_category`).
+    attribute :meta, AshRpc.Test.ProjectMeta, public?: true
 
     attribute :attachment, :union,
       public?: true,

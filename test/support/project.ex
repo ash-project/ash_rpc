@@ -58,6 +58,9 @@ defmodule AshRpc.Test.Project do
       public? true
       constraints instance_of: __MODULE__
       argument :prefix, :string
+      # Optional boolean and untyped-map arguments, unused by the calculation.
+      argument :enabled, :boolean
+      argument :data, :map
     end
 
     calculate :is_late, :boolean, Calculations.IsLate, public?: true
