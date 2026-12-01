@@ -402,6 +402,45 @@ defmodule AshRpc.FieldNameTranslationTest do
     end
   end
 
+  # Author's `by_activity` has an argument named like the `is_active?`
+  # attribute ("isActive"); its `argument_names` entry maps it to "onlyActive".
+  describe "an argument_names entry for an argument named like a field" do
+    setup do
+      Ash.create!(AshRpc.Test.Author, %{name: "Ada", is_active?: true})
+      Ash.create!(AshRpc.Test.Author, %{name: "Grace", is_active?: false})
+      :ok
+    end
+
+    defp by_activity(input),
+      do: run(%{"action" => "list_authors_by_activity", "input" => input, "fields" => ["name"]})
+
+    test "the argument takes the entry's client name" do
+      assert by_activity(%{"onlyActive" => false}) == %{
+               "success" => true,
+               "data" => [%{"name" => "Grace"}]
+             }
+    end
+
+    test "the field's client name is unknown_input for the argument" do
+      assert %{"success" => false, "errors" => [error]} = by_activity(%{"isActive" => false})
+
+      assert Map.take(error, ["type", "fields"]) == %{
+               "type" => "unknown_input",
+               "fields" => ["isActive"]
+             }
+    end
+
+    test "a missing argument is reported under the entry's client name" do
+      assert %{"success" => false, "errors" => [error]} = by_activity(%{})
+
+      assert Map.take(error, ["type", "fields", "vars"]) == %{
+               "type" => "required",
+               "fields" => ["onlyActive"],
+               "vars" => %{"field" => "onlyActive"}
+             }
+    end
+  end
+
   # `set_viewed` also has a private `audit_note` argument (`public? false`).
   # It has no client name, so it must never reach the action from the wire.
   describe "private action arguments on input" do

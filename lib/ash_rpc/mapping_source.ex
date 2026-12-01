@@ -29,6 +29,7 @@ defmodule AshRpc.MappingSource do
   @callback exposed_resource?(resource :: module()) :: boolean()
   @doc "Client-name overrides only; unlisted fields use the output formatter."
   @callback field_names(resource :: module()) :: %{atom() => String.t()}
+  @doc "Client-name overrides for an action's inputs; they win over a same-named field's name."
   @callback argument_names(resource :: module(), action :: atom()) :: %{atom() => String.t()}
   @callback type_field_names(type :: module()) :: %{atom() => String.t()} | nil
   @doc "Return `nil` to keep the entrypoint off the wire."

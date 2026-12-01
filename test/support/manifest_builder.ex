@@ -19,6 +19,7 @@ defmodule AshRpc.Test.ManifestBuilder do
     {"ping", AshRpc.Test.Post, :ping},
     {"list_authors", AshRpc.Test.Author, :read},
     {"create_author", AshRpc.Test.Author, :create},
+    {"list_authors_by_activity", AshRpc.Test.Author, :by_activity},
     {"create_ledger", AshRpc.Test.Ledger, :create},
     {"list_ledgers", AshRpc.Test.Ledger, :read},
     {"page_ledgers", AshRpc.Test.Ledger, :paged},

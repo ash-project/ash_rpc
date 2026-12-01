@@ -91,8 +91,8 @@ defmodule AshRpc.Introspection do
   @doc """
   Returns `true` if `input_name` refers to an accepted attribute on `resource`
   (i.e. present in the manifest resource's `fields` map) rather than a
-  declared action argument. Used to decide whether to apply field-name mapping
-  or argument-name mapping to an `Ash.Info.Manifest.Argument`.
+  declared action argument. An argument named like a field is reported as an
+  attribute too, since the manifest's inputs don't tell the two apart.
   """
   def accepted_attribute?(resource, input_name, resource_lookup) do
     case Map.get(resource_lookup || %{}, resource) do
@@ -1008,17 +1008,25 @@ defmodule AshRpc.Introspection do
 
   def classify_type(type, _runtime), do: {:other, type}
 
-  @doc "Client name of an action input: accepted attribute → field naming, argument → overrides."
+  @doc """
+  Client name of an action input: the action's argument name override first,
+  then the field's client name for an input named like a field, then the
+  formatter.
+  """
   def format_input_name(
         %Ash.Info.Manifest.Resource{} = resource,
         action_name,
         input_name,
         formatter
       ) do
-    if Map.has_key?(resource.fields, input_name) do
-      AshRpc.FieldFormatter.format_field_for_client(input_name, resource, formatter)
-    else
-      AshRpc.Manifest.Custom.argument_name_override(resource, action_name, input_name) ||
+    cond do
+      override = AshRpc.Manifest.Custom.argument_name_override(resource, action_name, input_name) ->
+        override
+
+      Map.has_key?(resource.fields, input_name) ->
+        AshRpc.FieldFormatter.format_field_for_client(input_name, resource, formatter)
+
+      true ->
         AshRpc.FieldFormatter.format_field_name(input_name, formatter)
     end
   end

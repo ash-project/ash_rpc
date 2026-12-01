@@ -236,10 +236,13 @@ the manifest build"). The `list_posts_allow_author` row is
   the same rule, and an override wins whatever formatter is passed
   (`test/field_formatter_test.exs` "overrides win over the formatter for
   decorated resources").
-- Expected input keys per entrypoint action: accepted attributes use the
-  resource's `field_names/1` override, arguments the `argument_names/2`
-  override; otherwise the output formatter (`test/manifest/redecorate_test.exs` "expected input keys
-  follow the new output formatter").
+- Expected input keys per entrypoint action: an `argument_names/2` override
+  first, even for an argument named like a resource field
+  (`test/field_name_translation_test.exs` "an argument_names entry for an
+  argument named like a field"); then an input named like a field takes the
+  field's client name (its `field_names/1` override or the formatter);
+  otherwise the output formatter (`test/manifest/redecorate_test.exs` "expected
+  input keys follow the new output formatter").
 - Every type tree is walked bottom-up (`Decorator.decorate_type/4`, public):
   `manifest.types`, exposed resource fields and calculation arguments, and
   each entrypoint action's inputs, returns and metadata. Resource and

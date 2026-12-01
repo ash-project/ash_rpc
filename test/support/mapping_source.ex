@@ -66,6 +66,8 @@ defmodule AshRpc.Test.MappingSource do
 
   def argument_names(AshRpc.Test.Post, :set_viewed), do: %{is_viewed?: "isViewed"}
 
+  def argument_names(AshRpc.Test.Author, :by_activity), do: %{is_active?: "onlyActive"}
+
   def argument_names(AshRpc.Test.Intake, :search),
     do: %{include_deleted?: "includeDeleted", filter_by_1?: "filterBy1"}
 

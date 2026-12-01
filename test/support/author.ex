@@ -50,6 +50,13 @@ defmodule AshRpc.Test.Author do
       filter expr(id == ^actor(:id))
     end
 
+    # An argument named like the `is_active?` attribute, whose `argument_names`
+    # entry ("onlyActive") differs from the attribute's client name ("isActive").
+    read :by_activity do
+      argument :is_active?, :boolean, allow_nil?: false
+      filter expr(is_active? == ^arg(:is_active?))
+    end
+
     update :update_me do
       accept [:name]
     end
