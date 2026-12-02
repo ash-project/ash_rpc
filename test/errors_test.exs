@@ -129,6 +129,13 @@ defmodule AshRpc.ErrorsTest do
     def handle_rpc_error(_error, _context), do: nil
   end
 
+  defmodule RedactingProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def error_handler(_domain), do: {__MODULE__, :redact, []}
+    def redact(error, _context), do: %{error | message: "redacted", vars: %{}}
+  end
+
   defp policy_error do
     Ash.Error.Forbidden.Policy.exception(
       resource: AshRpc.Test.Post,
@@ -152,6 +159,60 @@ defmodule AshRpc.ErrorsTest do
       Errors.to_errors(Runtime.new(AshRpc.Test.Profile), CustomError.exception(text: "boom"))
 
     assert error.type == "custom"
+  end
+
+  describe "errors built from pipeline reasons skip the error handlers" do
+    @pipeline_requests [
+      # action_not_found
+      %{"action" => "list_postz", "fields" => ["id"]},
+      # unknown_field
+      %{"action" => "list_posts", "fields" => ["id", "nope"]}
+    ]
+
+    test "a profile handler that drops or rewrites every error leaves them unchanged" do
+      for profile <- [DroppingProfile, RedactingProfile], params <- @pipeline_requests do
+        expected = AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{}, params)
+        assert %{"success" => false, "errors" => [%{"type" => type}]} = expected
+        assert type in ["action_not_found", "unknown_field"]
+
+        assert AshRpc.run_action(profile, %AshRpc.Context{}, params) == expected
+      end
+
+      # The handlers are live: an exception's error goes through them.
+      boom = CustomError.exception(text: "boom")
+      assert %{"errors" => []} = AshRpc.error_response(DroppingProfile, boom)
+
+      assert %{"errors" => [%{"message" => "redacted"}]} =
+               AshRpc.error_response(RedactingProfile, boom)
+    end
+
+    test "a resource handler that drops every error leaves them unchanged" do
+      runtime = Runtime.new(NoHandlerProfile)
+
+      scope = %{
+        domain: AshRpc.Test.Domain,
+        resource: DroppingResource,
+        action: :read,
+        context: %{}
+      }
+
+      for reason <- [
+            {:action_not_found, "list_postz"},
+            {:unknown_field, :nope, AshRpc.Test.Post, []}
+          ] do
+        assert %{type: type} = AshRpc.ErrorBuilder.build_error_response(runtime, reason, scope)
+        assert type in ["action_not_found", "unknown_field"]
+
+        assert AshRpc.ErrorBuilder.build_error_response(runtime, reason, scope) ==
+                 AshRpc.ErrorBuilder.build_error_response(runtime, reason, nil)
+      end
+
+      assert AshRpc.ErrorBuilder.build_error_response(
+               runtime,
+               CustomError.exception(text: "boom"),
+               scope
+             ) == []
+    end
   end
 
   test "a handler returning nil drops the error" do
