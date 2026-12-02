@@ -20,3 +20,14 @@ if config_env() == :test do
     secret_key_base: String.duplicate("a", 64),
     server: false
 end
+
+if config_env() == :dev do
+  config :git_ops,
+    mix_project: Mix.Project.get!(),
+    types: [tidbit: [hidden?: true], important: [header: "Important Changes"]],
+    repository_url: "https://github.com/ash-project/ash_rpc",
+    github_handle_lookup?: true,
+    version_tag_prefix: "v",
+    manage_mix_version?: true,
+    manage_readme_version: true
+end
