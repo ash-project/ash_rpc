@@ -3,12 +3,12 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.Errors do
-  @moduledoc """
-  Central error processing module for RPC operations.
+  @moduledoc false
 
-  Handles error transformation, unwrapping, and formatting for RPC clients.
-  Uses the AshRpc.Error protocol to extract minimal information from exceptions.
-  """
+  # Converts exceptions and Ash errors into atom-keyed error maps: through the
+  # `AshRpc.Error` protocol, the profile's error settings and handlers, then
+  # client names for `path` and `fields`. `AshRpc.ErrorFormatter` formats the
+  # keys for the wire (in the pipeline's `format_response/2`).
 
   require Logger
 
@@ -16,25 +16,48 @@ defmodule AshRpc.Errors do
   alias AshRpc.Error, as: ErrorProtocol
   alias AshRpc.FilterInput.InvalidValue, as: InvalidFilterValue
 
-  @doc """
-  Transforms errors into standardized RPC error responses.
-
-  Processes errors through the following pipeline:
-  1. Convert to Ash error class using Ash.Error.to_error_class
-  2. Unwrap nested error structures and clear their bread crumbs
-  3. Transform via Error protocol (or expose the raised message when the
-     profile's `show_raised_errors?/1` is true for the domain). An
-     `AshRpc.FilterInput.InvalidValue` is rendered by `AshRpc.ErrorBuilder`
-     from its reason instead
-  4. Replace policy messages with a breakdown when the profile's
-     `show_policy_breakdowns?/0` is true, and add the profile's
-     `stale_client_hint/0` to unknown inputs, filter/sort fields and filter
-     operators
-  5. Apply resource-level error handler (if configured)
-  6. Apply the profile's `error_handler/1` for the domain (`nil` included)
-
-  A handler returning `nil` drops the error; later handlers are skipped.
-  """
+  @doc false
+  # Converts `errors` (an exception, an Ash error class, or a list of them)
+  # into a list of atom-keyed error maps, the shape `AshRpc.Error` describes.
+  #
+  # `domain` selects the profile's handler and `show_raised_errors?/1` answer;
+  # `resource` selects the resource handler and, with `action`, the client
+  # names in `path`, `fields` and `vars.field`; `context` (the request's Ash
+  # context) is passed to the handlers.
+  #
+  # 1. `Ash.Error.to_error_class/1`. An exception that is not an Ash error, or
+  #    any other term, becomes `Ash.Error.Unknown.UnknownError`
+  #    (`unknown_error`).
+  # 2. Error classes are unwrapped into their errors (a Reactor `RunStepError`
+  #    into its step's error), and bread crumbs are cleared.
+  # 3. The error map. An `AshRpc.FilterInput.InvalidValue` is rendered by
+  #    `AshRpc.ErrorBuilder` from its reason, under its path, whatever the
+  #    profile says. Otherwise, when the profile's `show_raised_errors?/1` is
+  #    true for `domain`, every exception skips the protocol: `message` is the
+  #    exception's message and `type` its underscored module name. Otherwise
+  #    its `AshRpc.Error` impl builds it. An error with no impl is
+  #    `internal_error` with an `error_id`, under which it is logged; an impl
+  #    that raises gives a generic `error`.
+  # 4. A policy error's `message` becomes its breakdown when
+  #    `show_policy_breakdowns?/0` is true. Unknown inputs, filter/sort fields
+  #    and filter operators get the profile's `stale_client_hint/0` in
+  #    `details.hint`.
+  # 5. The resource handler: `resource.handle_rpc_error(error, context)`, when
+  #    the resource exports it.
+  # 6. The profile's handler from `error_handler/1` for `domain` (called with
+  #    a `nil` domain too): a module is called as `handle_error(error,
+  #    context)`, `{m, f, a}` as `apply(m, f, [error, context | a])`, and
+  #    `nil` is skipped.
+  # 7. `path`, `fields` and `vars.field` take client names (an atom is an
+  #    internal name, a string is reported as sent), and values are made
+  #    JSON-safe (`serialize_error/1`): atoms become strings, tuples lists,
+  #    keyword lists maps, and structs other than dates, times, `Decimal` and
+  #    `Ash.CiString` the string `"#Module<>"`.
+  #
+  # Handlers therefore see internal names. A handler returning `nil` drops the
+  # error and later handlers are skipped. A handler that raises or throws
+  # fails closed: the error becomes `internal_error` with an `error_id`, never
+  # the unhandled error.
   @spec to_errors(AshRpc.Runtime.t(), term(), atom() | nil, atom() | nil, atom() | nil, map()) ::
           list(map())
   def to_errors(runtime, errors, domain \\ nil, resource \\ nil, action \\ nil, context \\ %{})
@@ -56,9 +79,10 @@ defmodule AshRpc.Errors do
   @spec unhandled_error(term()) :: map()
   def unhandled_error(error), do: handle_unimplemented_error(error)
 
-  @doc """
-  Unwraps nested error structures from Ash error classes.
-  """
+  @doc false
+  # Flattens an error class, a list of them, or a Reactor `RunStepError` into
+  # the list of the innermost errors, in order. An error whose `errors` is a
+  # single error is unwrapped too; any other term is returned as `[term]`.
   @spec unwrap_errors(term()) :: list(term())
   # A Reactor-run generic action fails with an error class wrapping the step's
   # RunStepError; the step's own error is what the client should see.

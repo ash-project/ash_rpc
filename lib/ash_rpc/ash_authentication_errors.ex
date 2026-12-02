@@ -4,7 +4,12 @@
 
 # AshRpc.Error impls for AshAuthentication's errors. ash_authentication is an
 # optional dependency: declaring it makes Mix compile it before ash_rpc in an
-# app that has it, so these guards are true there and the impls exist.
+# app that has it, so these guards are true there and the impls exist. The
+# guards run at compile time: Mix recompiles a Hex or Git dep only when its
+# lock entry or the Elixir/OTP version changes, so an app that adds
+# ash_authentication later must run `mix deps.compile ash_rpc --force`.
+# Without the impls these errors are `internal_error`. The `AshRpc.Error`
+# moduledoc documents both impls.
 if Code.ensure_loaded?(AshAuthentication.Errors.AuthenticationFailed) do
   defimpl AshRpc.Error, for: AshAuthentication.Errors.AuthenticationFailed do
     # The message is always "Authentication failed": `caused_by` is for

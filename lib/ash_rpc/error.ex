@@ -4,21 +4,89 @@
 
 defprotocol AshRpc.Error do
   @moduledoc """
-  Protocol for extracting minimal information from exceptions for RPC responses.
+  Builds the error map a client receives for an exception.
 
-  Similar to AshGraphql.Error, this protocol transforms various error types into
-  a standardized format with only the essential information needed by clients.
+  ash_rpc calls `to_error/1` on each error after `Ash.Error.to_error_class/1`
+  and unwrapping, so an impl receives a single exception, never an error
+  class. ash_rpc ships impls for the Ash errors a request commonly causes
+  (see "Built-in impls"); add your own with `defimpl AshRpc.Error, for: …`.
+
+  The map an impl returns then goes through the resource's and the profile's
+  error handlers (see `AshRpc.ErrorHandler`), unless the profile's
+  `c:AshRpc.Profile.show_raised_errors?/1` is true for the domain: then every
+  exception skips its impl, and `message` is its own message. An Ash error's
+  `type` is then its underscored module name; an exception that isn't an Ash
+  error arrives wrapped in `Ash.Error.Unknown.UnknownError`, so its `type` is
+  `unknown_error`.
 
   ## Error Format
 
-  Each implementation should return a map with these fields:
-  - `:message` - The full error message (may contain template variables like %{key})
+  Each implementation returns an atom-keyed map with these keys:
+  - `:message` - The message, a template: `%{name}` placeholders are filled
+    from `:vars` by the client (see `AshRpc.ErrorFormatter`)
   - `:short_message` - A concise version of the message
-  - `:type` - A machine-readable error type (e.g., "invalid_changes", "not_found")
-  - `:vars` - A map of variables to interpolate into messages
-  - `:fields` - A list of affected field names (for field-level errors)
-  - `:path` - The path to the error location in the data structure
+  - `:type` - A machine-readable error type (e.g. `"invalid_changes"`, `"not_found"`)
+  - `:vars` - The values for the placeholders
+  - `:fields` - The affected field names (for field-level errors)
+  - `:path` - Where the error is in the request
   - `:details` - (optional) A map with extra details, e.g. `:suggestion`
+
+  In `:path`, `:fields` and `vars.field`, an atom is an internal name and is
+  replaced by its client name; a string is a name as the client sent it and
+  is kept. Values are then made JSON-safe: atoms become strings, tuples
+  lists, and structs other than dates, times, `Decimal` and `Ash.CiString`
+  the string `"#Module<>"`, so put plain values in `:vars`. On the wire every
+  key takes the output formatter (`shortMessage` under `:camel_case`), and
+  `internal_error` errors also carry `errorId`.
+
+  ## Without an impl
+
+  There is no fallback impl. An Ash error without one becomes
+  `internal_error`: the client gets a generic message and an `error_id`, and
+  the error is logged under that id together with a stub impl to copy.
+  Exceptions that are not Ash errors, and other terms, are wrapped by
+  `Ash.Error.to_error_class/1` as `Ash.Error.Unknown.UnknownError`, whose
+  impl gives `unknown_error` without the original message. An impl that
+  raises is logged and gives a generic error of type `error`.
+
+  ## Built-in impls
+
+  | Error | `type` |
+  | --- | --- |
+  | `Ash.Error.Changes.InvalidChanges` | `invalid_changes` |
+  | `Ash.Error.Query.InvalidQuery` | `invalid_query` |
+  | `Ash.Error.Invalid.NoSuchInput` | `unknown_input` |
+  | `Ash.Error.Query.NoSuchField` | `unknown_field` |
+  | `Ash.Error.Query.NoSuchFilterPredicate` | `unknown_filter_operator` |
+  | `Ash.Error.Query.InvalidSort` | `invalid_sort` |
+  | `Ash.Error.Query.InvalidCalculationArgument` | `invalid_calculation_argument` |
+  | `Ash.Error.Query.InvalidFilterValue` | `invalid_filter_value` |
+  | `Ash.Error.Query.UnsortableField` | `unsortable_field` |
+  | `Ash.Error.Query.NotFound` | `not_found` |
+  | `Ash.Error.Changes.Required`, `Ash.Error.Query.Required` | `required` |
+  | `Ash.Error.Forbidden.Policy`, `Ash.Error.Query.ReadActionRequiresActor` | `forbidden` |
+  | `Ash.Error.Forbidden.ForbiddenField` | `forbidden_field` |
+  | `Ash.Error.Changes.InvalidAttribute` | `invalid_attribute` |
+  | `Ash.Error.Changes.InvalidArgument`, `Ash.Error.Query.InvalidArgument`, `Ash.Error.Action.InvalidArgument` | `invalid_argument` |
+  | `Ash.Error.Page.InvalidKeyset` | `invalid_keyset` |
+  | `Ash.Error.Query.InvalidPage` | `invalid_page` |
+  | `Ash.Error.Invalid.TenantRequired` | `tenant_required` |
+  | `Ash.Error.Invalid.InvalidPrimaryKey` | `invalid_primary_key` |
+  | `Ash.Error.Unknown.UnknownError` | `unknown_error` |
+
+  A policy error's `message` is `"forbidden"`, or Ash's policy breakdown when
+  the profile's `c:AshRpc.Profile.show_policy_breakdowns?/0` is true.
+  `unknown_input`, `unknown_field` and `unknown_filter_operator` also carry the
+  profile's `c:AshRpc.Profile.stale_client_hint/0` in `details.hint`.
+
+  With the optional `ash_authentication` dependency, ash_rpc also implements
+  the protocol for `AshAuthentication.Errors.AuthenticationFailed`
+  (`authentication_failed`; the message is always "Authentication failed",
+  never what caused it) and `AshAuthentication.Errors.InvalidToken`
+  (`invalid_token`). They exist only when `ash_authentication` is compiled
+  before ash_rpc; without them those errors are `internal_error`. An app that
+  adds `ash_authentication` after ash_rpc was compiled has to recompile it
+  (`mix deps.compile ash_rpc --force`).
 
   ## Example Implementation
 
@@ -37,7 +105,7 @@ defprotocol AshRpc.Error do
   """
 
   @doc """
-  Transforms an exception into a minimal error representation for RPC responses.
+  Builds the error map for one exception (see "Error Format").
   """
   @spec to_error(Exception.t()) :: map()
   def to_error(exception)

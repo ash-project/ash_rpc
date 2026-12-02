@@ -16,7 +16,9 @@ defmodule AshRpc.ErrorFormatter do
   placeholder cannot be resolved against a `vars` entry that arrived as
   `actionName` — so this module renames both together.
 
-  Values inside `vars` are data, not templates, and are left alone.
+  Placeholders are rewritten in every value except those inside `vars`,
+  which are data, not templates. Keys are formatted at every depth, those of
+  maps inside `vars` values included.
   """
 
   alias AshRpc.FieldFormatter
@@ -40,7 +42,21 @@ defmodule AshRpc.ErrorFormatter do
 
       iex> AshRpc.ErrorFormatter.format(%{message: "is required"}, :camel_case)
       %{"message" => "is required"}
+
+  `details` keys are a dictionary too, and nested keys are formatted:
+
+      iex> AshRpc.ErrorFormatter.format(
+      ...>   %{details: %{expected_members: ["a"], suggestion: "One of: %{expected_members}"}},
+      ...>   :camel_case
+      ...> )
+      %{"details" => %{"expectedMembers" => ["a"], "suggestion" => "One of: %{expectedMembers}"}}
+
+  Anything that is not a plain map, a struct included, is returned unchanged:
+
+      iex> AshRpc.ErrorFormatter.format("boom", :camel_case)
+      "boom"
   """
+  @spec format(term(), term()) :: term()
   def format(error, formatter) when is_map(error) and not is_struct(error) do
     error
     |> rewrite_error(placeholder_renames(error, formatter))
