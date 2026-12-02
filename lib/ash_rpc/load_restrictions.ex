@@ -3,41 +3,61 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.LoadRestrictions do
-  @moduledoc """
-  Enforcement of an entrypoint's `load_restrictions` (`{:allow, paths}` /
-  `{:deny, paths}`).
+  @moduledoc false
 
-  `normalize/1` turns the restriction spec into pre-normalized path lists once per
-  request. `check!/2` is then called by
-  `AshRpc.FieldProcessing.FieldSelector` at every point where it
-  appends to the Ash load statement, so a load cannot reach the load statement
-  without passing the restrictions — there is no separate traversal that could
-  disagree with field selection about what is being loaded.
+  # Enforcement of an entrypoint's `load_restrictions`: `:none`,
+  # `{:allow, tree}` or `{:deny, tree}`, where `tree` is a load tree in keyword
+  # syntax (`AshRpc.Entrypoint.load_tree/0`), such as
+  # `[:author, comments: [:post]]`. The user-facing rules (what counts as a
+  # load, allow and deny semantics, not authorization) are in the
+  # `AshRpc.Entrypoint` moduledoc, section "Load restrictions".
+  #
+  # `normalize/1` turns the tree into path lists once per request (in
+  # `AshRpc.Pipeline.parse_request/4`). `AshRpc.FieldProcessing.FieldSelector`
+  # calls `check!/2` at every point where it appends to the Ash load
+  # statement, so no load reaches Ash unchecked, and there is no second
+  # traversal that could disagree with field selection.
+  #
+  # Paths are lists of internal names from the selection root: field names,
+  # and union member names for a member's fields
+  # (`[:content, :text, :display_text]`).
 
-  Paths are lists of internal field names, e.g. `[:comments, :weighted_score]`.
-  """
-
+  # Normalized paths: each a list of internal names from the selection root.
   @type paths :: [[atom()]]
+  # Normalized restrictions, as `normalize/1` returns them and `check!/2`
+  # takes them.
   @type t :: :none | {:allow, paths()} | {:deny, paths()}
 
-  @doc """
-  Normalizes an `AshRpc.Entrypoint` `load_restrictions` value into
-  pre-normalized path lists.
-  """
+  @doc false
+  # Normalizes an `AshRpc.Entrypoint` `load_restrictions` value into path
+  # lists. `{:allow, tree}` and `{:deny, tree}` keep their tag, and a bare atom
+  # is wrapped (`{:deny, :author}` gives `{:deny, [[:author]]}`).
+  #
+  # Entries that are neither an atom nor `{atom, list}` are dropped, and any
+  # other value, `:none` included, gives `:none`: a misspelled tag such as
+  # `{:allowed, [...]}` would restrict nothing. Decoration rejects such values
+  # on wire entrypoints (`ArgumentError`), but an `%AshRpc.Entrypoint{}`
+  # passed with `entrypoint:` is not decorated and so not checked.
+  # `{:allow, []}` allows no load.
+  #
+  #     normalize({:deny, [:author, comments: [:post]]})
+  #     #=> {:deny, [[:author], [:comments, :post]]}
   @spec normalize(term()) :: t()
   def normalize({:allow, allowed_loads}), do: {:allow, normalize_paths(List.wrap(allowed_loads))}
   def normalize({:deny, denied_loads}), do: {:deny, normalize_paths(List.wrap(denied_loads))}
   def normalize(_), do: :none
 
-  @doc """
-  Validates a single load path against the restrictions.
-
-  Throws `{:load_not_allowed, [path]}` or `{:load_denied, [path]}` — the same
-  tuples `AshRpc.ErrorBuilder` already handles — so callers inside
-  field selection need no extra error plumbing. `path` is the internal
-  field-selection path (atoms); `AshRpc.ErrorBuilder` names it for the client
-  from the selection root.
-  """
+  @doc false
+  # Checks one load path against `normalize/1`'s restrictions. Returns `:ok`,
+  # or throws `{:load_not_allowed, [path]}` / `{:load_denied, [path]}`. It
+  # throws rather than raises so that field selection's `catch` returns the
+  # reason as an error, which `AshRpc.ErrorBuilder` names by client names from
+  # the selection root. `path` is the internal path (atoms).
+  #
+  # With `{:allow, [comments: [:post]]}`, `[:comments]` and
+  # `[:comments, :post]` pass and `[:comments, :post, :author]` throws
+  # `load_not_allowed`. With `{:deny, [comments: [:post]]}`, `[:comments]`
+  # passes and `[:comments, :post, :author]` throws `load_denied`.
   @spec check!([atom()], t()) :: :ok
   def check!(_path, :none), do: :ok
 

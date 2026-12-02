@@ -107,6 +107,21 @@ defmodule AshRpc.IntrospectionTest do
     refute Introspection.ash_resource?(nil)
   end
 
+  test "embedded_resource?/1" do
+    assert Introspection.embedded_resource?(AshRpc.Test.PostSettings)
+    refute Introspection.embedded_resource?(AshRpc.Test.Post)
+    refute Introspection.embedded_resource?(String)
+    refute Introspection.embedded_resource?("AshRpc.Test.PostSettings")
+  end
+
+  test "resource_instance_of?/1" do
+    assert Introspection.resource_instance_of?(instance_of: AshRpc.Test.Post)
+    assert Introspection.resource_instance_of?(instance_of: AshRpc.Test.PostSettings)
+    refute Introspection.resource_instance_of?(instance_of: String)
+    refute Introspection.resource_instance_of?([])
+    refute Introspection.resource_instance_of?(nil)
+  end
+
   describe "untyped structs" do
     alias Ash.Info.Manifest.{Argument, Field, Relationship, Resource, Type}
 

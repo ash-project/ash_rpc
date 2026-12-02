@@ -3,56 +3,27 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.FieldExtractor do
-  @moduledoc """
-  Unified field extraction for different data structures.
+  @moduledoc false
 
-  This module provides a consistent interface for extracting field values from
-  different Elixir data structures (maps, keyword lists, tuples, structs).
+  # Normalizes a value to a map before `AshRpc.ResultProcessor` reads its
+  # selected fields: a struct through `Map.from_struct/1`, a non-empty keyword
+  # list through `Map.new/1`, and a tuple through the `%{field_name:, index:}`
+  # positions it is given (`ResultProcessor` builds them from the tuple type's
+  # fields). A map is used as is; anything else is returned unchanged.
 
-  ## Strategy
-
-  All data structures are normalized to maps before extraction, providing a single
-  code path for field access. This eliminates type-specific extraction logic and
-  makes the code easier to understand and maintain.
-
-  ## Supported Types
-
-  - **Maps**: Used as-is
-  - **Structs**: Converted to maps via `Map.from_struct/1`
-  - **Keyword lists**: Converted to maps
-  - **Tuples**: Converted to maps using extraction template indices
-  """
-
-  @doc """
-  Normalizes a data structure for field extraction.
-
-  Converts all supported data types to maps, using the extraction template
-  when needed (e.g., for tuple index mapping).
-
-  ## Parameters
-
-  - `data` - The data structure to normalize (map, struct, keyword list, or tuple)
-  - `extraction_template` - Template containing field metadata (used for tuples)
-
-  ## Returns
-
-  A map representation of the data suitable for field extraction.
-
-  ## Examples
-
-      # Map - returned as-is
-      iex> AshRpc.FieldExtractor.normalize_for_extraction(%{foo: 1, bar: 2}, [])
-      %{foo: 1, bar: 2}
-
-      # Keyword list - converted to map
-      iex> AshRpc.FieldExtractor.normalize_for_extraction([foo: 1, bar: 2], [])
-      %{foo: 1, bar: 2}
-
-      # Tuple - converted using template indices
-      iex> template = [%{field_name: :foo, index: 0}, %{field_name: :bar, index: 1}]
-      iex> AshRpc.FieldExtractor.normalize_for_extraction({1, 2}, template)
-      %{foo: 1, bar: 2}
-  """
+  @doc false
+  # Returns `data` as a map for field extraction:
+  #
+  #   * a map as is, and a struct through `Map.from_struct/1`;
+  #   * a non-empty keyword list through `Map.new/1` (a repeated key keeps its
+  #     last value);
+  #   * a tuple by the template's `%{field_name: name, index: i}` entries, one
+  #     key per entry with `elem(tuple, i)`. Other template entries are
+  #     skipped, so the map holds only the positions the template lists, and an
+  #     index past the tuple's size raises `ArgumentError`;
+  #   * anything else, `[]` and non-keyword lists included, unchanged.
+  #
+  # `extraction_template` is read only for a tuple.
   def normalize_for_extraction(data, extraction_template) do
     cond do
       is_tuple(data) ->

@@ -3,23 +3,61 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.Introspection do
-  @moduledoc "Runtime action and type helpers."
+  @moduledoc groups: [
+               "Actions",
+               "Pagination and metadata",
+               "Type-tree walks",
+               "Named types",
+               "Filters"
+             ]
+  @moduledoc """
+  Action and type helpers over a decorated `Ash.Info.Manifest`, for ash_rpc's
+  pipeline and for extensions.
 
+  Shape comes from manifest structs (`%Ash.Info.Manifest.Action{}`,
+  `%Ash.Info.Manifest.Type{}`, `%Ash.Info.Manifest.Field{}`) and from the
+  lookups of a decorated manifest (`t:type_lookups/0`; an `%AshRpc.Runtime{}`
+  qualifies).
+
+    * Actions: `get_action!/3` (which documents the action shape) and
+      `compute_return_classification/2`.
+    * Pagination and metadata: the `action_*?/1` predicates,
+      `get_exposed_metadata_fields/2` and `metadata_enabled?/1`.
+    * Type-tree walks, for decoration and extensions' compile-time checks:
+      `find_type/4`, `find_type_root/4`, `find_untyped_struct/2`,
+      `find_untyped_root/2`, and the tests `untyped_struct?/1` and
+      `map_like_custom_type?/2`. All but `find_type/4` and `find_type_root/4`
+      may load type modules.
+    * Named types: `named_type_definition/2`, `resolve_named_type/2`,
+      `untyped_data_type?/2` and `type_field_name_overrides/2`.
+    * Filter rules shared by `AshRpc.FilterInput` and client generators:
+      `filter_value_kind/2`, `filter_operator_allowed?/3` and
+      `filter_operator_value_type/2`.
+  """
+
+  @doc group: "Pagination and metadata"
   @doc """
-  Returns true if the action supports pagination.
+  Returns true for a list read (`type: :read`, not `get?`) with a pagination
+  config, offset or keyset. `action` is an `%Ash.Info.Manifest.Action{}`; the
+  other `action_*?/1` predicates take one too, and answer false when
+  `pagination` is `nil`.
 
   ## Examples
 
-      iex> AshRpc.Introspection.action_supports_pagination?(%{type: :read, get?: false, pagination: %{offset?: true}})
+      iex> AshRpc.Introspection.action_supports_pagination?(%Ash.Info.Manifest.Action{type: :read, get?: false, pagination: %Ash.Info.Manifest.Pagination{keyset?: true}})
       true
 
-      iex> AshRpc.Introspection.action_supports_pagination?(%{type: :read, get?: true})
+      iex> AshRpc.Introspection.action_supports_pagination?(%Ash.Info.Manifest.Action{type: :read, get?: false, pagination: nil})
+      false
+
+      iex> AshRpc.Introspection.action_supports_pagination?(%Ash.Info.Manifest.Action{type: :read, get?: true, pagination: %Ash.Info.Manifest.Pagination{offset?: true}})
       false
   """
   def action_supports_pagination?(action) do
     action.type == :read and not action.get? and has_pagination_config?(action)
   end
 
+  @doc group: "Pagination and metadata"
   @doc """
   Returns true if the action supports offset-based pagination.
   """
@@ -30,6 +68,7 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Pagination and metadata"
   @doc """
   Returns true if the action supports keyset-based pagination.
   """
@@ -40,6 +79,7 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Pagination and metadata"
   @doc """
   Returns true if the action requires pagination.
   """
@@ -50,8 +90,10 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Pagination and metadata"
   @doc """
-  Returns true if the action supports countable pagination.
+  Returns true if the action's pagination is countable (`countable?`; Ash's
+  `countable: :by_default` counts).
   """
   def action_supports_countable?(action) do
     case get_pagination_config(action) do
@@ -64,6 +106,7 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Pagination and metadata"
   @doc """
   Returns true if the action has a default limit configured.
   """
@@ -88,12 +131,11 @@ defmodule AshRpc.Introspection do
     end
   end
 
-  @doc """
-  Returns `true` if `input_name` refers to an accepted attribute on `resource`
-  (i.e. present in the manifest resource's `fields` map) rather than a
-  declared action argument. An argument named like a field is reported as an
-  attribute too, since the manifest's inputs don't tell the two apart.
-  """
+  @doc false
+  # Returns `true` if `input_name` refers to an accepted attribute on `resource`
+  # (i.e. present in the manifest resource's `fields` map) rather than a
+  # declared action argument. An argument named like a field is reported as an
+  # attribute too, since the manifest's inputs don't tell the two apart.
   def accepted_attribute?(resource, input_name, resource_lookup) do
     case Map.get(resource_lookup || %{}, resource) do
       %Ash.Info.Manifest.Resource{fields: fields} when is_map(fields) ->
@@ -104,21 +146,31 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Actions"
   @doc """
-  Checks if a generic action returns a field-selectable type, taking an
-  explicit `type_lookup` so it can run during manifest decoration.
+  Classifies what a generic action returns, for field selection. It takes
+  an explicit `type_lookup` (`Ash.Info.Manifest.type_lookup/1`) so it can run
+  during decoration. Decoration stores the result on every entrypoint action,
+  where `AshRpc.Manifest.Custom.action_return_classification/1` reads it.
 
-  Returns:
-  - `{:ok, :resource, resource_module}` - Single resource
-  - `{:ok, :array_of_resource, resource_module}` - Array of resources
-  - `{:ok, :typed_map, fields}` - Typed map with constraints, or a `:struct` with `fields` and no `instance_of`
-  - `{:ok, :array_of_typed_map, fields}` - Array of typed maps
-  - `{:ok, :typed_struct, {module, fields}}` - Type with field constraints (TypedStruct or similar)
-  - `{:ok, :array_of_typed_struct, {module, fields}}` - Array of types with field constraints
-  - `{:ok, :unconstrained_map, nil}` - Map without field constraints
-  - `{:ok, :array_of_unconstrained_map, nil}` - Array of maps without field constraints
-  - `{:error, :not_generic_action}` - Not a generic action
-  - `{:error, reason}` - Other errors
+  `returns` is unwrapped once: an array gives the `array_of_*` variant, and a
+  `:type_ref` resolves through `type_lookup`, raising when the lookup lacks
+  it. `fields` are the manifest's field descriptors (`%{name:, type:, …}`).
+
+  - `{:ok, :resource, module}` / `{:ok, :array_of_resource, module}`: a
+    resource or embedded resource
+  - `{:ok, :typed_map, fields}` / `{:ok, :array_of_typed_map, fields}`: a
+    map, keyword or tuple with fields, or a `:struct` with `fields` and no
+    `instance_of`
+  - `{:ok, :typed_struct, {module, fields}}` /
+    `{:ok, :array_of_typed_struct, {module, fields}}`: a `:struct` with
+    `fields` and an `instance_of` (a TypedStruct or similar)
+  - `{:ok, :unconstrained_map, nil}` /
+    `{:ok, :array_of_unconstrained_map, nil}`: a map, keyword or tuple
+    without fields
+  - `{:error, :not_generic_action}`: `action.type` isn't `:action`
+  - `{:error, :not_field_selectable_type}`: anything else (scalars, unions,
+    untyped structs, nested arrays, no `returns`)
   """
   def compute_return_classification(action, type_lookup) do
     if action.type != :action do
@@ -181,8 +233,8 @@ defmodule AshRpc.Introspection do
   # Classifies a return type into a category for field selectability
   @spec classify_return_type(Ash.Info.Manifest.Type.t() | nil, map()) ::
           {:resource, module()}
-          | {:typed_map, keyword()}
-          | {:typed_struct, {module(), keyword()}}
+          | {:typed_map, [map()]}
+          | {:typed_struct, {module(), [map()]}}
           | :unconstrained_map
           | {:error, atom()}
   defp classify_return_type(%Ash.Info.Manifest.Type{kind: :type_ref, module: module}, type_lookup) do
@@ -233,6 +285,7 @@ defmodule AshRpc.Introspection do
 
   defp classify_return_type(_type, _type_lookup), do: {:error, :not_field_selectable_type}
 
+  @doc group: "Pagination and metadata"
   @doc """
   Gets the list of metadata fields that should be exposed for an action.
 
@@ -240,10 +293,13 @@ defmodule AshRpc.Introspection do
 
   ## Parameters
 
-    * `config` - A map or struct with an optional `:show_metadata` key: `nil`
+    * `config` - a map or struct with an optional `:show_metadata` key: `nil`
       (or absent) exposes every metadata field the action declares, `false` or
-      `[]` exposes none, and a list exposes those fields
-    * `ash_action` - The underlying Ash action
+      `[]` exposes none, and a list is returned as given (it isn't checked
+      against the action's metadata). Any other value raises
+      `CaseClauseError`.
+    * `ash_action` - the `%Ash.Info.Manifest.Action{}` (any map whose
+      `:metadata` entries carry `:name`)
 
   ## Returns
 
@@ -257,6 +313,10 @@ defmodule AshRpc.Introspection do
 
       # Empty list - expose no metadata fields
       iex> AshRpc.Introspection.get_exposed_metadata_fields(%{show_metadata: []}, %{metadata: [%{name: :total_count}]})
+      []
+
+      # false - expose no metadata fields
+      iex> AshRpc.Introspection.get_exposed_metadata_fields(%{show_metadata: false}, %{metadata: [%{name: :total_count}]})
       []
 
       # Specific fields - expose only listed fields
@@ -274,12 +334,14 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Pagination and metadata"
   @doc """
   Checks if metadata is enabled for an action based on exposed fields.
 
   ## Parameters
 
-    * `exposed_fields` - List of metadata fields that are exposed
+    * `exposed_fields` - the list of exposed metadata field names, such as
+      `get_exposed_metadata_fields/2` returns
 
   ## Returns
 
@@ -289,7 +351,8 @@ defmodule AshRpc.Introspection do
     not Enum.empty?(exposed_fields)
   end
 
-  @doc "Returns true if the module is an Ash resource."
+  @doc false
+  # Returns true if the module is an Ash resource (loading it first).
   @spec ash_resource?(atom()) :: boolean()
   def ash_resource?(module) when is_atom(module) and not is_nil(module) do
     Code.ensure_loaded?(module) == true and Ash.Resource.Info.resource?(module)
@@ -297,34 +360,20 @@ defmodule AshRpc.Introspection do
 
   def ash_resource?(_), do: false
 
-  @doc """
-  Checks if a module is an embedded Ash resource (`data_layer: :embedded`).
-  Returns `false` for non-embedded resources and for modules that are not
-  resources.
-
-  ## Examples
-
-      iex> AshRpc.Introspection.embedded_resource?(String)
-      false
-  """
+  @doc false
+  # Checks if a module is an embedded Ash resource (`data_layer: :embedded`):
+  # `true` for a resource defined with `data_layer: :embedded`, `false` for
+  # non-embedded resources and for modules that are not resources.
   def embedded_resource?(module) when is_atom(module) do
     Ash.Resource.Info.resource?(module) and Ash.Resource.Info.embedded?(module)
   end
 
   def embedded_resource?(_), do: false
 
-  @doc """
-  Checks if constraints specify an instance_of that is an Ash resource.
-  `[instance_of: MyApp.Todo]` is `true` when `MyApp.Todo` is a resource.
-
-  ## Examples
-
-      iex> AshRpc.Introspection.resource_instance_of?(instance_of: String)
-      false
-
-      iex> AshRpc.Introspection.resource_instance_of?([])
-      false
-  """
+  @doc false
+  # Checks if constraints specify an instance_of that is an Ash resource.
+  # `[instance_of: MyApp.Todo]` is `true` when `MyApp.Todo` is a resource;
+  # other modules, no `instance_of` and non-list constraints are `false`.
   def resource_instance_of?(constraints) when is_list(constraints) do
     case Keyword.get(constraints, :instance_of) do
       nil -> false
@@ -337,6 +386,7 @@ defmodule AshRpc.Introspection do
   @typedoc "A step on a path through a type tree: a field, member or argument name, or `[]` for array items."
   @type type_path_segment :: atom() | []
 
+  @doc group: "Type-tree walks"
   @doc """
   True for a struct type the manifest has no field types for: `kind: :struct`
   with `fields: nil` and an `instance_of` that is `nil` or not an Ash
@@ -361,6 +411,12 @@ defmodule AshRpc.Introspection do
       true
 
       iex> AshRpc.Introspection.untyped_struct?(%Ash.Info.Manifest.Type{kind: :map})
+      false
+
+      iex> AshRpc.Introspection.untyped_struct?(%Ash.Info.Manifest.Type{kind: :struct, fields: [], instance_of: Date})
+      true
+
+      iex> AshRpc.Introspection.untyped_struct?(%Ash.Info.Manifest.Type{kind: :struct, fields: [%{name: :day, type: %Ash.Info.Manifest.Type{kind: :integer}}], instance_of: Date})
       false
   """
   @spec untyped_struct?(Ash.Info.Manifest.Type.t() | nil) :: boolean()
@@ -394,6 +450,7 @@ defmodule AshRpc.Introspection do
   @type find_type_result ::
           {:match | :cycle, [type_path_segment()], Ash.Info.Manifest.Type.t()} | nil
 
+  @doc group: "Type-tree walks"
   @doc """
   Walks a manifest type tree and returns the first node for which `match`
   returns true, as `{:match, path, node}`, or `nil` when there is none. `path`
@@ -415,6 +472,12 @@ defmodule AshRpc.Introspection do
   resources can't be selected; it is walked as a `kind: :resource` node, which
   `match` sees too. Resource nodes reached by type are walked whatever their
   exposure.
+
+  A `:type_ref` is tested itself, then its definition at the same path (no
+  segment is added), so `match` sees a named type both as the ref and as its
+  definition. A calculation argument adds two segments, `[field, argument]`.
+  A resource node whose module isn't in the resource lookup (and that carries
+  no `resource` of its own) is a leaf.
 
   A declared custom type is a `:type_ref` to a `kind: :map` definition, walked
   like any named type. Other custom types are `kind: :unknown` leaves. A
@@ -442,9 +505,11 @@ defmodule AshRpc.Introspection do
 
   `lookups` must come from a decorated manifest (`t:type_lookups/0`), so that
   relationship exposure is known and declared custom types are `:type_ref`s.
-  The walk reads only those lookups and whatever `match` reads. It is meant
-  for decoration time: the decorator (`find_untyped_struct/2` is this walk),
-  and extensions' compile-time checks of their own type rules.
+  The walk itself loads nothing (but see `named_type_definition/2` for a ref
+  the type lookup lacks). The cost is in `match`: the decorator's matcher
+  (`find_untyped_struct/2`) loads modules and belongs at decoration time and
+  in extensions' compile-time checks. A pure matcher is safe per request:
+  `filter_value_kind/2` runs one for every filter.
   """
   @spec find_type(
           Ash.Info.Manifest.Type.t() | nil,
@@ -462,6 +527,7 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Type-tree walks"
   @doc """
   Runs `find_type/4` over `{root, type, tag}` roots in order and returns
   `{:match | :cycle, [root | path], node, tag}` for the first root that hits,
@@ -485,11 +551,14 @@ defmodule AshRpc.Introspection do
     end)
   end
 
+  @doc group: "Type-tree walks"
   @doc """
   Returns `{path, type}` for the first untyped struct (`untyped_struct?/1`) or
   undeclared map-like custom type in a manifest type tree, or `nil` when there
-  is none. `type` is the offending node as the manifest has it, so its
-  `instance_of` (or `module`) names the struct or custom type.
+  is none. `type` is the offending node as the manifest has it (for a
+  `:type_ref` to a NewType over a custom type, its definition with the ref's
+  constraints), so its `instance_of` (or `module`) names the struct or custom
+  type.
 
   This is `find_type/4` with that test as the matcher (and `cycles: :skip`),
   so it walks what `find_type/4` walks. A `kind: :unknown` node is reported
@@ -513,6 +582,7 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Type-tree walks"
   @doc """
   Runs `find_untyped_struct/2` over `{root, type, tag}` roots in order and
   returns `{[root | path], type, tag}` for the first that reaches an untyped
@@ -530,11 +600,14 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Type-tree walks"
   @doc """
   True when `module` is an Ash type module that is map-like at `constraints`
   (`nil` counts as `[]`): its `storage_type/1` is `:map`, or its `composite?/1`
   is true. Storage is checked first, and neither callback is rescued. Any
-  other value, `nil` included, is `false`.
+  other value, `nil` included, is `false`. It doesn't check that `module` is a
+  custom type: built-in map types (`Ash.Type.Map`) are map-like too. Apply it,
+  as `find_untyped_struct/2` does, only to `kind: :unknown` nodes.
 
   This is the test `find_untyped_struct/2` applies to a `kind: :unknown` node,
   for extensions whose compile-time checks reject the same custom types. It
@@ -557,6 +630,7 @@ defmodule AshRpc.Introspection do
   @typedoc "What a filter can compare a field's values with (`filter_value_kind/2`)."
   @type filter_value_kind :: :record | :structured | :scalar
 
+  @doc group: "Filters"
   @doc """
   What a filter on a field of manifest type `type` can compare values with, as
   `AshRpc.FilterInput` enforces it:
@@ -574,7 +648,9 @@ defmodule AshRpc.Introspection do
     * `:scalar`: anything else, which takes every operator the manifest lists
       for the field.
 
-  Named types resolve with `named_type_definition/2`. Reads only `lookups`.
+  Named types resolve with `named_type_definition/2` (a ref the type lookup
+  lacks, from its module). Pure otherwise; `AshRpc.FilterInput` runs it per
+  request.
   """
   @spec filter_value_kind(Ash.Info.Manifest.Type.t(), type_lookups()) :: filter_value_kind()
   def filter_value_kind(%Ash.Info.Manifest.Type{} = type, lookups) do
@@ -602,6 +678,7 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Filters"
   @doc """
   Whether a filter on a field of manifest type `type` takes the operator or
   function `name`, by `filter_value_kind/2`: a record takes `:is_nil` only, a
@@ -621,6 +698,7 @@ defmodule AshRpc.Introspection do
     end
   end
 
+  @doc group: "Filters"
   @doc """
   The type the value of filter operator or function `operator` takes on
   `field`, from the field's manifest `filter_operators` and
@@ -709,10 +787,12 @@ defmodule AshRpc.Introspection do
   defp array_of(%Ash.Info.Manifest.Type{} = item),
     do: %Ash.Info.Manifest.Type{kind: :array, item_type: item, constraints: []}
 
+  @doc group: "Named types"
   @doc """
-  `type` with its named types (`:type_ref`) resolved to their definitions
-  (`named_type_definition/2`), repeatedly; a ref whose definition is itself a
-  ref is returned as is.
+  Resolves a top-level `:type_ref` to its definition
+  (`named_type_definition/2`). Any other type is returned unchanged, and so is
+  a ref whose definition is itself a `:type_ref`. Refs nested in the result
+  (array items, fields, members) are not resolved.
   """
   @spec resolve_named_type(Ash.Info.Manifest.Type.t(), type_lookups()) ::
           Ash.Info.Manifest.Type.t()
@@ -868,11 +948,31 @@ defmodule AshRpc.Introspection do
   defp path_prefix(names) when is_list(names), do: names
   defp path_prefix(name), do: [name]
 
+  @doc group: "Actions"
   @doc """
-  Looks up an action in the runtime's action lookup and raises on miss.
+  Looks up an action in the runtime's action lookup, by
+  `{resource, action_name}`, and raises `RuntimeError` on a miss. `runtime` is
+  any map with `:action_lookup` (an `%AshRpc.Runtime{}`).
 
   Use at runtime sites that have already validated action existence upstream,
   so a miss indicates an internal consistency error rather than user input.
+  Runtime code reads action shape from here, not from `Ash.Resource.Info`.
+
+  ## Action shape
+
+  It returns the manifest's `%Ash.Info.Manifest.Action{}`, not an Ash action:
+
+    * `inputs`: arguments and accepted attributes in one list, each with a
+      resolved `%Ash.Info.Manifest.Type{}` (constraints are folded into the
+      type; there is no separate `:constraints` field).
+    * `returns`: a `%Ash.Info.Manifest.Type{}`, or `nil`.
+    * `pagination`: an `%Ash.Info.Manifest.Pagination{}`, or `nil`. It uses
+      `:countable?` (a boolean), not Ash's `:countable`.
+    * `metadata`: a list of `%Ash.Info.Manifest.Metadata{}`, each with a
+      resolved `:type`.
+
+  Raw-Ash fields (`arguments`, `accept`, `constraints`, `allow_nil_input`,
+  `require_attributes`) are not present.
   """
   def get_action!(%{action_lookup: lookup}, resource, action_name) do
     case Map.get(lookup, {resource, action_name}) do
@@ -881,12 +981,17 @@ defmodule AshRpc.Introspection do
     end
   end
 
-  @doc "Return classification, read from decoration when present (see `compute_return_classification/2`)."
+  @doc false
+  # Return classification (see `compute_return_classification/2`). Decoration
+  # stores the result on every entrypoint action
+  # (`custom.ash_rpc.return_classification`); for an undecorated action it is
+  # computed with `type_lookup`.
   def return_classification(%Ash.Info.Manifest.Action{} = action, type_lookup) do
     AshRpc.Manifest.Custom.action_return_classification(action) ||
       compute_return_classification(action, type_lookup)
   end
 
+  @doc group: "Named types"
   @doc """
   True when `type` declares no shape, so its values are untyped data: an
   unconstrained `:map` (no `fields`, or an empty list), `Ash.Type.Term`, an
@@ -910,22 +1015,35 @@ defmodule AshRpc.Introspection do
 
   def untyped_data_type?(_type, _type_lookup), do: false
 
+  @doc group: "Named types"
   @doc """
   Resolves a named type's full definition: from the type lookup first, then
   directly from the module. The fallback serves callers that format values
   of types from outside the manifest; types reached through an entrypoint
   are always in the type lookup.
+
+  It never returns `nil`: a module that isn't an Ash type resolves to
+  `kind: :unknown`. A definition from the fallback is undecorated (no
+  `custom.ash_rpc`, so no client names and never a declared custom type), and
+  named types nested in it stay `:type_ref`s.
   """
   def named_type_definition(type_lookup, module) do
     Ash.Info.Manifest.get_type(type_lookup, module) ||
       Ash.Info.Manifest.Generator.TypeResolver.resolve_definition(module)
   end
 
+  @doc group: "Named types"
   @doc """
-  Client-name overrides for a type module: decorated type first, then the
-  mapping source (D4) for types the manifest doesn't carry or that carry no
-  overrides. A declared custom type is named by its field specs only, so the
-  mapping source isn't consulted for it.
+  Forward client-name overrides (`%{field => client_name}`) for a type
+  module, or `nil` when it has none. `runtime` is an `%AshRpc.Runtime{}` (any
+  map with `:type_lookup` and `:mapping_source`).
+
+  A named type in the type lookup answers with its decorated overrides. For a
+  module the lookup lacks, or a decorated type without overrides, the mapping
+  source's `c:AshRpc.MappingSource.type_field_names/1` is called: the one
+  runtime call into the mapping source. A declared custom type is named by its
+  field specs only, so the mapping source isn't consulted for it. A `nil`
+  module, or no mapping source, gives `nil`.
   """
   def type_field_name_overrides(%{type_lookup: type_lookup, mapping_source: source}, module)
       when is_atom(module) and not is_nil(module) do
@@ -956,27 +1074,30 @@ defmodule AshRpc.Introspection do
     end
   end
 
-  @doc "True when `module` has client field-name overrides (see `type_field_name_overrides/2`)."
+  @doc false
+  # True when `module` has client field-name overrides (see
+  # `type_field_name_overrides/2`).
   @spec has_field_name_overrides?(AshRpc.Runtime.t(), module() | nil) :: boolean()
   def has_field_name_overrides?(_runtime, nil), do: false
 
   def has_field_name_overrides?(runtime, module),
     do: not is_nil(type_field_name_overrides(runtime, module))
 
-  @doc """
-  Classifies a manifest type for type-directed traversal (result extraction,
-  value formatting, field selection). A `:type_ref` is resolved leniently via
-  `named_type_definition/2`, so named types the manifest doesn't carry still
-  classify.
-
-    * `{:array, item_type}`
-    * `{:resource, module}` — resources, embedded resources, and structs/maps
-      whose effective module is an Ash resource
-    * `{:union, type}`
-    * `{:typed_struct, type}` — struct/map/tuple/keyword with field-name overrides
-    * `{:fields, type}` — struct/map/tuple/keyword without overrides
-    * `{:other, type}` — everything else (`type` is nil for an unresolvable ref)
-  """
+  @doc false
+  # Classifies a manifest type for type-directed traversal (result extraction,
+  # value formatting, field selection). A `:type_ref` is resolved leniently via
+  # `named_type_definition/2`, so named types the manifest doesn't carry still
+  # classify.
+  #
+  #   * `{:array, item_type}`
+  #   * `{:resource, module}` — resources, embedded resources, and structs/maps
+  #     whose effective module is an Ash resource
+  #   * `{:union, type}`
+  #   * `{:typed_struct, type}` — struct/map/tuple/keyword with field-name overrides
+  #   * `{:fields, type}` — struct/map/tuple/keyword without overrides
+  #   * `{:other, type}` — everything else, and `{:other, nil}` for `nil`. A ref
+  #     the type lookup lacks still classifies, by the definition
+  #     `named_type_definition/2` resolves from its module.
   @spec classify_type(Ash.Info.Manifest.Type.t() | nil, AshRpc.Runtime.t()) ::
           {:array | :union | :typed_struct | :fields | :other, Ash.Info.Manifest.Type.t() | nil}
           | {:resource, module()}
@@ -1008,11 +1129,13 @@ defmodule AshRpc.Introspection do
 
   def classify_type(type, _runtime), do: {:other, type}
 
-  @doc """
-  Client name of an action input: the action's argument name override first,
-  then the field's client name for an input named like a field, then the
-  formatter.
-  """
+  @doc false
+  # Client name of an action input: the action's argument name override first,
+  # then the field's client name for an input named like a field, then the
+  # formatter. `resource` is the `%Ash.Info.Manifest.Resource{}`, or `nil`,
+  # which uses the formatter alone. `formatter` is a
+  # `t:AshRpc.MappingSource.formatter/0`. Returns a string. Decoration builds
+  # an action's expected input keys with it.
   def format_input_name(
         %Ash.Info.Manifest.Resource{} = resource,
         action_name,

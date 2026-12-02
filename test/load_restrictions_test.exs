@@ -722,4 +722,60 @@ defmodule AshRpc.LoadRestrictionsTest do
              } = error
     end
   end
+
+  describe "normalize/1 and check!/2" do
+    alias AshRpc.LoadRestrictions
+
+    defp check(path, restrictions) do
+      LoadRestrictions.check!(path, restrictions)
+    catch
+      reason -> reason
+    end
+
+    test "normalize/1 flattens a load tree into paths and wraps a bare atom" do
+      assert LoadRestrictions.normalize({:deny, [:author, comments: [:post]]}) ==
+               {:deny, [[:author], [:comments, :post]]}
+
+      assert LoadRestrictions.normalize({:deny, :author}) == {:deny, [[:author]]}
+
+      assert LoadRestrictions.normalize({:allow, [:author, "comments", {:post, :x}]}) ==
+               {:allow, [[:author]]}
+    end
+
+    test "normalize/1 gives :none for :none and for any other value" do
+      assert LoadRestrictions.normalize(:none) == :none
+      assert LoadRestrictions.normalize({:allowed, [:author]}) == :none
+    end
+
+    test "an allow list passes its paths and their prefixes, not their children" do
+      restrictions = LoadRestrictions.normalize({:allow, [comments: [:post]]})
+
+      assert check([:comments], restrictions) == :ok
+      assert check([:comments, :post], restrictions) == :ok
+
+      assert check([:comments, :post, :author], restrictions) ==
+               {:load_not_allowed, [[:comments, :post, :author]]}
+
+      assert check([:author], restrictions) == {:load_not_allowed, [[:author]]}
+    end
+
+    test "{:allow, []} allows no load" do
+      assert check([:author], LoadRestrictions.normalize({:allow, []})) ==
+               {:load_not_allowed, [[:author]]}
+    end
+
+    test "a deny list denies its paths and what is under them, not their prefixes" do
+      restrictions = LoadRestrictions.normalize({:deny, [comments: [:post]]})
+
+      assert check([:comments], restrictions) == :ok
+      assert check([:comments, :post], restrictions) == {:load_denied, [[:comments, :post]]}
+
+      assert check([:comments, :post, :author], restrictions) ==
+               {:load_denied, [[:comments, :post, :author]]}
+    end
+
+    test ":none passes every path" do
+      assert check([:anything, :at, :all], :none) == :ok
+    end
+  end
 end
