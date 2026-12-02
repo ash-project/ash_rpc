@@ -1,0 +1,286 @@
+<!--
+SPDX-FileCopyrightText: 2025 ash_rpc contributors <https://github.com/ash-project/ash_rpc/graphs/contributors>
+
+SPDX-License-Identifier: MIT
+-->
+
+# Building an extension
+
+This guide is for authors of extensions that expose Ash actions to a client
+through ash_rpc. The [README](../README.md) shows the four wiring steps in
+short. This guide explains each one and the parts of ash_rpc an extension
+can build on. The [wire protocol](wire-protocol.md) describes what the
+client sends and receives.
+
+## Concepts
+
+- **The manifest** is an `Ash.Info.Manifest`: the resources, types and action
+  entrypoints of an app, as Ash's manifest generator describes them.
+- **Decoration** writes ash_rpc's view of the manifest under
+  `manifest.custom.ash_rpc`: every client name (forward and reverse), the wire
+  entrypoints by name, the request vocabulary, and lookups by module. It is
+  driven by the extension's mapping source. It runs once, when the extension
+  builds its manifest, and is pure: manifest in, manifest out.
+- **The runtime** (`AshRpc.Runtime`) is built per request from the profile's
+  decorated manifest. Requests only read the decoration. The mapping source is
+  never called per request, with one exception: its
+  `c:AshRpc.MappingSource.type_field_names/1` is the fallback for a type
+  missing from the manifest's type lookup, or decorated without overrides.
+
+So everything client-specific is decided at decoration, and a request never
+parses a client name with a formatter: names are matched exactly against the
+decorated reverse maps.
+
+## Writing a mapping source
+
+An `AshRpc.MappingSource` answers these questions. Each callback's doc has
+the details.
+
+- `c:AshRpc.MappingSource.output_formatter/0`: how internal names become
+  client names. `:camel_case`, `:snake_case`, `:pascal_case`, or
+  `{module, fun}` / `{module, fun, extra_args}` returning a string. A custom
+  formatter gets atoms and strings, and also runs on every request for the
+  response and error keys.
+- `c:AshRpc.MappingSource.exposed_resource?/1`: which resources are part of
+  the client contract. Exposure is strict: a relationship to an unexposed
+  resource can't be selected or filtered. Embedded resources the source
+  doesn't expose are still decorated, with formatter-only names, so they stay
+  selectable as attributes.
+- `c:AshRpc.MappingSource.field_names/1`,
+  `c:AshRpc.MappingSource.argument_names/2` and
+  `c:AshRpc.MappingSource.type_field_names/1`: client-name overrides, used
+  verbatim. Return only the overrides (`%{}`, or `nil` for a type without
+  any); every other name comes from the output formatter. Use them for names
+  the formatter can't produce, such as `is_active?: "isActive"`.
+- `c:AshRpc.MappingSource.entrypoint/1`: the wire contract for one manifest
+  entrypoint, as an `AshRpc.Entrypoint`, or `nil` to keep it off the wire.
+- `c:AshRpc.MappingSource.custom_type_fields/1` and
+  `c:AshRpc.MappingSource.custom_type_fields_hint/1` (optional): field
+  declarations for custom `use Ash.Type` modules (see
+  [Untyped structs and undeclared custom types](#untyped-structs-and-undeclared-custom-types)).
+
+### Entrypoints
+
+The manifest generator passes each action entrypoint's `config` through
+untouched, so an extension puts its own settings there and reads them back in
+`entrypoint/1`:
+
+```elixir
+@impl true
+def entrypoint(%Ash.Info.Manifest.Entrypoint{config: %{my_ext: config}} = e) do
+  %AshRpc.Entrypoint{
+    name: config.name,
+    domain: config.domain,
+    resource: e.resource,
+    action: e.action.name,
+    get_by: Map.get(config, :get_by, []),
+    load_restrictions: Map.get(config, :load_restrictions, :none)
+  }
+end
+
+def entrypoint(_entrypoint), do: nil
+```
+
+The `AshRpc.Entrypoint` fields decide how the action is served: one record
+or a list (`get?`, `get_by`), how an update or destroy finds its target
+(`identities`, `read_action`), whether `filter` and `sort` are allowed,
+which loads are allowed (`load_restrictions`), and which action metadata
+the client may request. `domain` is passed to every Ash call the request
+makes, and selects the profile's error handler. Wire names must be unique.
+
+## Building and caching the manifest
+
+```elixir
+{:ok, manifest} =
+  Ash.Info.Manifest.Generator.generate(
+    otp_app: :my_app,
+    action_entrypoints: [
+      %{resource: MyApp.Blog.Post, action: :read, config: %{my_ext: %{name: "list_posts", domain: MyApp.Blog}}}
+    ]
+  )
+
+manifest = AshRpc.Manifest.Decorator.decorate(manifest, MyExt.MappingSource)
+```
+
+`AshRpc.Manifest.Decorator.decorate/3` takes options for extensions whose
+declarations need state: `:output_formatter`, `:custom_type_fields`,
+`:custom_type_fields_hint` and `:extra_types`. It raises when the contract
+can't be served:
+
+- `AshRpc.Manifest.NameCollisionError` when two fields, inputs or metadata
+  fields get the same client name.
+- `AshRpc.Manifest.UntypedStructError` for an untyped struct or an
+  undeclared map-like custom type (below).
+- `ArgumentError` for a formatter that doesn't return a string, a duplicate
+  wire name, a malformed `load_restrictions`, a `custom_type_fields:` option
+  that isn't a 1-arity function, or an invalid custom type declaration.
+
+Generating and decorating walks the whole app, so do it once and cache the
+result. The profile reads the manifest on every request with
+`AshRpc.Manifest.fetch!/1`, which takes either a module that exports
+`manifest/0` (cache in `:persistent_term`, for example) or a Spark DSL module
+that persists the decorated manifest under `:manifest` at compile time.
+
+An extension that changes the decorated manifest itself (its own decoration
+pass, say) must call `AshRpc.Manifest.put_lookups/1` afterwards, so the
+lookups match. Types that never enter the manifest but whose input keys
+should still resolve are decorated with
+`AshRpc.Manifest.Decorator.decorate_type/4`.
+
+## Profiles
+
+An `AshRpc.Profile` is the runtime configuration. `use AshRpc.Profile,
+manifest: MyExt.Manifest` defines every callback with its default, and each
+can be overridden:
+
+```elixir
+defmodule MyExt.RpcProfile do
+  use AshRpc.Profile, manifest: MyExt.Manifest
+
+  @impl true
+  def error_handler(MyApp.Accounts), do: MyApp.Accounts.RpcErrorHandler
+  def error_handler(_domain), do: AshRpc.DefaultErrorHandler
+
+  @impl true
+  def stale_client_hint, do: "Reload the page to get the latest client."
+end
+```
+
+- `c:AshRpc.Profile.error_handler/1` and
+  `c:AshRpc.Profile.show_raised_errors?/1` get the entrypoint's `domain`
+  for errors from running or validating the action, and `nil` for errors
+  found while parsing the request and for rescued exceptions. See
+  `AshRpc.ErrorHandler` for which errors reach a handler: most of the ones
+  ash_rpc builds from a malformed request don't.
+- `c:AshRpc.Profile.show_raised_errors?/1` and
+  `c:AshRpc.Profile.show_policy_breakdowns?/0` expose internals. Enable them
+  in development only.
+- `c:AshRpc.Profile.stale_client_hint/0` and
+  `c:AshRpc.Profile.action_not_found_suggestion/0` are texts added to request
+  errors. The default hint assumes a client generated from the manifest;
+  override it for hand-written clients, or return `nil` to leave it out.
+
+An extension can define one profile and let apps override it, or ask each
+app to define its own.
+
+## Transports
+
+- **Plug.** `AshRpc.Plug.run/2` and `AshRpc.Plug.validate/2` take the
+  request from `conn.params`, so a JSON parser must have run. The actor,
+  tenant and Ash context come from `Ash.PlugHelpers` (`set_actor/2`,
+  `set_tenant/2`, `set_context/2`). They always respond 200 with JSON. They
+  raise instead for untyped data that Jason can't encode, and for an
+  undecorated manifest.
+- **Phoenix channels.** `use AshRpc.Channel, profile: MyExt.RpcProfile`
+  handles the `"run"` and `"validate"` events and replies `{:ok, response}`.
+  The actor, tenant and context come from the `:ash_actor`, `:ash_tenant`
+  and `:ash_context` socket assigns. The injected `handle_in/3` has a
+  catch-all, so for other events call `AshRpc.Channel.run/3` from your own
+  `handle_in/3` instead.
+- **Direct calls.** `AshRpc.run_action/4` and `AshRpc.validate_action/4` take
+  a conn, a socket or an `%AshRpc.Context{}`. Their options replace the
+  profile's manifest (`:manifest`) or run an entrypoint the extension built
+  itself (`:entrypoint`), for actions it serves without a wire name.
+
+A `tenant` request param overrides the transport's tenant on every
+transport. For errors raised outside a request (an auth step in the
+endpoint, say), `AshRpc.error_response/3` and `AshRpc.failure_response/3`
+build the same failure response.
+
+## Untyped structs and undeclared custom types
+
+A client can only select, name and filter what the manifest gives a shape.
+Decoration therefore raises `AshRpc.Manifest.UntypedStructError` when a wire
+entrypoint's inputs, return, records or exposed metadata reach:
+
+- a `:struct` without field types: no `fields` constraint, or `fields: []`
+  without an Ash type or resource as its `instance_of`;
+- a map-like custom type (`storage_type :map`, or `composite?/1` true) whose
+  fields nobody declared.
+
+The fixes are on the app's side: an `Ash.TypedStruct`, a NewType over
+`:struct` with `fields`, `instance_of` a resource, or an unconstrained
+`:map`, which is sent as produced. The error message lists them.
+
+For custom types the extension can help. Its
+`c:AshRpc.MappingSource.custom_type_fields/1` (or `decorate/3`'s
+`custom_type_fields:` option) returns field specs for a custom type module,
+and decoration then treats the type as a typed map everywhere. Return `nil`
+for types that need no declaration. `custom_type_fields_hint/1` adds the
+extension's own advice to the error, such as where the app declares fields.
+
+Entrypoints the extension serves itself (`entrypoint/1` returned `nil`) are
+not checked by decoration. Check them with
+`AshRpc.Manifest.Decorator.check_untyped_structs!/4`, and check other types
+with `AshRpc.Introspection.find_untyped_struct/2`.
+`AshRpc.Manifest.UntypedStructError.details/3` words the explanation for
+the extension's own errors.
+
+## Building on the toolkit
+
+The "Extension toolkit" modules let an extension do what the pipeline does,
+outside a request: in its own endpoints, push messages, or code generation.
+Each takes a runtime, which `AshRpc.Runtime.from_manifest/2` builds from a
+decorated manifest without a profile.
+
+```elixir
+runtime = AshRpc.Runtime.from_manifest(MyExt.Manifest.manifest())
+
+# Format a value the way a response carries it: client names, declared
+# fields only. Here a whole record; unloaded relationships become nil.
+AshRpc.ValueFormatter.format(post, MyApp.Blog.Post, [], :output, runtime)
+
+# Format client input for a type, with the rules action inputs follow
+action = AshRpc.Introspection.get_action!(runtime, MyApp.Blog.Post, :create)
+settings = Enum.find(action.inputs, &(&1.name == :settings))
+{:ok, input} = AshRpc.ValueFormatter.format_input(%{"themeName" => "dark"}, settings.type, runtime)
+
+# Resolve a client name to its internal atom
+{:ok, :view_count} = AshRpc.ClientNames.resource_field(runtime, MyApp.Blog.Post, "viewCount")
+
+# Check a stored field selection against the manifest
+{:ok, {_select, _load, _template}} =
+  AshRpc.RequestedFieldsProcessor.process(runtime, MyApp.Blog.Post, :read, ["id", %{"author" => ["name"]}])
+
+# Walk a type tree with your own rule: the first union the input can reach
+AshRpc.Introspection.find_type(settings.type, runtime, &(&1.kind == :union))
+
+# The casing conversions the built-in formatters use
+AshRpc.Case.snake_to_camel_case(:view_count)
+#=> "viewCount"
+```
+
+- `AshRpc.Introspection` also answers pagination and metadata questions
+  about an action, and the filter rules a client generator must follow
+  (`filter_value_kind/2`, `filter_operator_allowed?/3`).
+- `AshRpc.Manifest` and `AshRpc.Manifest.Custom` read what decoration wrote:
+  entrypoints, lookups, client names of resources and types.
+- `AshRpc.FieldFormatter` formats a single name with a formatter.
+
+## Testing an extension
+
+Test the extension through its transport functions, and assert on the
+response maps: they are what the client gets, before JSON encoding. Values
+that encoding turns into strings are still Elixir terms here, such as a
+page's `"type"`, which is the atom `:offset` or `:keyset`.
+
+```elixir
+test "lists posts with the selected fields" do
+  params = %{"action" => "list_posts", "fields" => ["title"]}
+
+  assert %{"success" => true, "data" => [%{"title" => "Hello"}]} =
+           AshRpc.run_action(MyExt.RpcProfile, %AshRpc.Context{actor: user}, params)
+end
+```
+
+- `AshRpc.validate_action/4` checks a request without running it. It can
+  succeed where `run_action/4` fails (see its docs), so test both.
+- To vary the output formatter, decorate a fresh manifest with
+  `output_formatter:`, or call `AshRpc.Manifest.redecorate/2` (which
+  re-applies only that option), and pass it as the `:manifest` option.
+  Don't change a cached manifest.
+- Decoration errors are plain exceptions: build the manifest in the test and
+  use `assert_raise AshRpc.Manifest.UntypedStructError, fn -> … end`.
+- An `AshRpc.Error` impl defined in a test file (`.exs`) is only used when
+  protocols aren't consolidated in tests:
+  `consolidate_protocols: Mix.env() != :test` in `mix.exs`.

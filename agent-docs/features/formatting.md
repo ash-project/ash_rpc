@@ -13,6 +13,11 @@ the way out. Field *selection* (which keys appear at all) is covered in
 (mapping source, overrides, formatters fixed at decoration) is covered in
 [decoration.md](decoration.md).
 
+`AshRpc.ValueFormatter`, `AshRpc.FieldFormatter`, `AshRpc.ClientNames`,
+`AshRpc.FilterInput` (`split_sort_modifier/1` only) and `AshRpc.Case` are
+public; `AshRpc.InputFormatter` and `AshRpc.FilterInput.InvalidValue` are
+`@moduledoc false`, so HexDocs doesn't show them.
+
 ## `AshRpc.ValueFormatter`
 
 ```elixir
@@ -184,12 +189,13 @@ unchanged.
 - Client names resolve by exact lookup, and every key of a node with decorated
   names must be one of them. Undecorated nodes and unconstrained maps keep their
   keys as sent.
-- `reasons` is every `{:unknown_input, key, path}` miss, in input order, with
-  `path` relative to `value`: `[]` for a key directly in it, `["history", 1]`
-  deeper. Unlike `InputFormatter`, there is no top-level action key to prepend.
-- A malformed union value returns its `:invalid_union_input` reason (for example
-  `{:error, [{:invalid_union_input, :not_a_map}]}`) instead of throwing. The
-  function never throws; `{:unknown_nested_input, …}` stays internal.
+- `reasons` is every `{:unknown_input, key, path}` miss and every malformed
+  union's `:invalid_union_input` reason, in input order. Each ends with its
+  `path`, relative to `value`: `[]` for a key directly in it (or a union that
+  is `value` itself), `["history", 1]` deeper. For example
+  `{:error, [{:invalid_union_input, :not_a_map, ["attachments", 0]}]}`. Unlike
+  `InputFormatter`, there is no top-level action key to prepend.
+- The function never throws; `{:unknown_nested_input, …}` stays internal.
 
 Covered by `test/value_formatter_test.exs` `describe "format_input/3"`.
 
@@ -197,7 +203,7 @@ Covered by `test/value_formatter_test.exs` `describe "format_input/3"`.
 
 ```elixir
 AshRpc.InputFormatter.format(data, resource, action_name_or_action, runtime)
-# => {:ok, internal_input} | {:error, reason}
+# => {:ok, internal_input} | {:error, reasons}
 ```
 
 - Builds the `%{client_name => internal_name}` map with
@@ -214,10 +220,14 @@ AshRpc.InputFormatter.format(data, resource, action_name_or_action, runtime)
   `ValueFormatter` against the decorated names of their type (typed maps,
   keywords, tuples, TypedStructs, embedded resources, union member values): a
   miss is `{:unknown_input, key, path}`, with `path` the parent keys as sent
-  plus array indexes. Each map level resolves all of its keys and formats every
-  value before throwing `{:unknown_nested_input, reasons}`, and each parent
-  prepends its key (`ValueFormatter.collect_input/2`), so every miss is
-  reported at once (`test/complex_input_test.exs` "strict nested input keys").
+  plus array indexes. A malformed union value is an `:invalid_union_input`
+  reason that ends with the same kind of `path`. Each map level resolves all
+  of its keys and formats every value before throwing
+  `{:unknown_nested_input, reasons}`, and each parent prepends its key
+  (`ValueFormatter.collect_input/2`), so every miss and malformed union is
+  reported at once (`test/complex_input_test.exs` "strict nested input keys",
+  `test/union_input_test.exs` "invalid_union_input path"). The wire error's
+  `path` starts at the top-level input key.
   Every embedded resource is decorated (an unexposed one under formatter-only
   names), so its nested keys are strict too. A node with no decorated names
   (`ClientNames.resource_named?/2`, `type_named?/2` false) keeps its keys as
@@ -230,8 +240,8 @@ AshRpc.InputFormatter.format(data, resource, action_name_or_action, runtime)
   an empty `assignee` map is one `invalid_argument` per missing struct field,
   with `path` `["assignee"]` (`test/complex_input_test.exs` "an empty map fails
   the struct cast with an invalid_argument per missing field").
-- Formatting errors are thrown inside the formatter and come back as
-  `{:error, reason}` (for example the union errors below).
+- Formatting errors are thrown inside the formatter and come back as one
+  `{:error, reasons}` list (the misses and the union errors below).
 
 Client keys map back to internal names through the reverse overrides
 (`test/value_formatter_test.exs` "input: reverse overrides map client keys back").
@@ -360,6 +370,8 @@ Anything else raises `ArgumentError` in `FieldFormatter.format_field_name/2`.
 
 ## `AshRpc.Case`
 
-Internal (`@moduledoc false`) snake/camel/pascal conversions used by the built-in
-formatters (`test/field_formatter_test.exs` "Case conversions"). Not public API;
-call `AshRpc.FieldFormatter` instead.
+Public snake/camel/pascal conversions used by the built-in formatters, for
+extensions that need the same casing (`test/field_formatter_test.exs` "Case
+conversions", and its doctests in `test/doctest_test.exs`). Unlike
+`FieldFormatter.format_field_name/2`, they don't return a name already in the
+target casing unchanged: each converts from its named source casing.

@@ -90,7 +90,10 @@ Built-in impls live in `lib/ash_rpc/error.ex`:
 
 The two AshAuthentication impls are in `lib/ash_rpc/ash_authentication_errors.ex`,
 behind `Code.ensure_loaded?/1` like the transports: `ash_authentication` is an
-optional dependency, so they exist only in an app that has it.
+optional dependency, so they exist only in an app that has it. The guards
+run when ash_rpc compiles, so an app that adds `ash_authentication` later
+needs `mix deps.compile ash_rpc --force`. The table above is also in the
+`AshRpc.Error` moduledoc ("Built-in impls"); keep the two in step.
 
 Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
 
@@ -297,9 +300,12 @@ request and `context` is the request's Ash context. Errors from
 
 1. `Ash.Error.to_error_class/1`.
 2. Unwrap nested `errors` lists into single errors.
-3. Per error: the protocol, or, when the profile's `show_raised_errors?(domain)`
-   is true and the error is an exception, the raw exception message (`type` is
-   the underscored exception name).
+3. Per error: an `AshRpc.FilterInput.InvalidValue` is rendered by
+   `ErrorBuilder` from its reason, whatever the profile says. Otherwise the
+   protocol, or, when the profile's `show_raised_errors?(domain)` is true and
+   the error is an exception, the raw exception message (`type` is the
+   underscored name of the unwrapped error, so a non-Ash exception, wrapped
+   in `UnknownError` by step 1, stays `unknown_error`).
 4. If the source is `Ash.Error.Forbidden.Policy` and the profile's
    `show_policy_breakdowns?/0` is true, `message` becomes the policy breakdown.
 5. The resource handler: `handle_rpc_error(error, context)` on the resource
@@ -357,8 +363,11 @@ Asserted in `test/errors_test.exs`:
 `Ash.PlugHelpers` on a conn or the `ash_context` socket assign), or `%{}` for
 errors without a scope (see above). Handlers only see Ash errors and
 exceptions: pipeline reasons built by `ErrorBuilder` (`action_not_found`,
-`load_denied`, …) never pass through them. The handler chooses per domain
-through the profile:
+`load_denied`, `filter_not_supported`, `invalid_query_opts`, …) never pass
+through them. The errors found inside a `filter` or `sort` value
+(`InvalidValue`, `NoSuchField`, `InvalidSort`, …) are Ash errors on the query,
+so they do. `test/errors_test.exs` pins the bypass. The handler chooses per
+domain through the profile:
 
 ```elixir
 defmodule MyExt.ErrorHandler do
@@ -380,7 +389,9 @@ end
 ## Pipeline reasons: `AshRpc.ErrorBuilder`
 
 `AshRpc.ErrorBuilder.build_error_response(runtime, reason, scope \\ nil)`
-returns one error map or a list. `scope` is `nil` or
+(`@doc false`; the module stays public as the error-type catalogue) returns
+one error map for a tuple reason, and a list for a list, an exception or a
+map. `scope` is `nil` or
 `%{domain:, resource:, action:, context:}`. Each `build/2` clause handles one
 reason shape. Lists (e.g. bulk results) are built element by element, and any
 exception or Ash error is passed to `AshRpc.Errors.to_errors/6` with the
@@ -411,9 +422,10 @@ profile's `stale_client_hint/0` into `details.hint` on those. The default is
 `AshRpc.Profile.default_stale_client_hint/0`. The hint is omitted when the
 callback returns `nil`, and on malformed requests a conforming client never
 sends (`invalid_input_format`, `invalid_pagination`, `invalid_fields_type`, …).
-See `test/errors_test.exs` "stale client hint" describe. The one Ash error
-that carries it is `unknown_input`, added by `AshRpc.Errors` after the
-protocol impl. The union-input
+See `test/errors_test.exs` "stale client hint" describe. The Ash errors that
+carry it are `unknown_input`, `unknown_field` and `unknown_filter_operator`
+(`NoSuchInput`, `NoSuchField`, `NoSuchFilterPredicate`), added by
+`AshRpc.Errors` after the protocol impl. The union-input
 multiple-member-keys error carries no hint either
 (`test/error_builder_golden_test.exs` "invalid_union_input_multiple_member_keys").
 
@@ -428,8 +440,10 @@ callback returns `nil`. See `test/errors_test.exs` "action_not_found suggestion"
 map with the output formatter. Because `message`, `shortMessage` and the
 strings in `details` are templates, it also rewrites `%{name}` placeholders to
 match the renamed `vars`/`details` keys, so `"%{action_name}"` becomes
-`"%{actionName}"` under `:camel_case`. Values inside `vars` are data and stay
-untouched. The pipeline applies it to every error in a failure response.
+`"%{actionName}"` under `:camel_case`. Values inside `vars` are data: their
+placeholders are not rewritten, but the keys of maps inside them are
+formatted like every other key. Anything that is not a plain map is returned
+unchanged. The pipeline applies it to every error in a failure response.
 
 ## Building responses by hand
 

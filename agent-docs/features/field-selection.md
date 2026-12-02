@@ -14,7 +14,10 @@ Examples use the `AshRpc.Test.*` fixtures and the wire names in
 ## Entry Point
 
 Field processing runs inside `parse_request` (see [pipeline](pipeline.md)).
-`AshRpc.RequestedFieldsProcessor` is a delegator:
+`AshRpc.RequestedFieldsProcessor` is a public delegator. What it delegates to
+(`FieldSelector`, `FieldSelector.Validation`, `Atomizer`), and
+`LoadRestrictions` and `FieldExtractor`, are `@moduledoc false`, so HexDocs
+doesn't show them:
 
 ```elixir
 runtime = AshRpc.Runtime.new(AshRpc.Test.Profile)
@@ -96,7 +99,8 @@ Flow:
    the Ash result against the template in one pass, using the same type
    dispatch. Pages (`%Ash.Page.Offset{}` / `%Ash.Page.Keyset{}`) go through
    `build_page_map/2`, for top-level and nested pagination alike.
-   `AshRpc.FieldExtractor` does the per-record key access.
+   `AshRpc.FieldExtractor` normalizes a struct, keyword list or tuple to a
+   map before its selected fields are read.
 
 ## Unified Field Format
 
@@ -283,7 +287,11 @@ Typed values need an explicit selection:
   `Place.location`, `Place.route` (an array), the `origin` calculation and
   the `place_geo_point` action returns only the requested elements, with a
   `%{field_name:, index:}` template (`test/keyword_tuple_test.exs` "tuple
-  NewType with client field-name overrides").
+  NewType with client field-name overrides"). An element with a nested
+  selection is a `{field, nested_template}` entry without an index, so
+  extraction takes element positions from the type's `element_types`, not
+  the template (`test/keyword_tuple_test.exs` "selection nested into a tuple
+  element", the `place_labelled_points` action).
 - Declared custom type (a custom `use Ash.Type` with fields from the mapping
   source, see [decoration](decoration.md#declared-custom-types)): a typed map
   through its `:type_ref`. `%{"palette" => ["primary", "accentColor"]}` on
@@ -406,6 +414,11 @@ no normalization, no extraction and no output formatting.
 exclusive by construction: it is a single tagged tuple. Trees use keyword
 syntax: `[:author]`, `[comments: [:post]]`.
 
+- Decoration raises `ArgumentError` for a wire entrypoint whose
+  `load_restrictions` is anything else (a misspelled tag, a non-atom entry):
+  `normalize/1` would read it as `:none` or drop the entry
+  (`test/manifest/decorator_test.exs` "a malformed load_restrictions raises,
+  naming the entrypoint").
 - `AshRpc.LoadRestrictions.normalize/1` runs once in `parse_request` and turns
   the tree into path lists (`[comments: [:post]]` → `[[:comments, :post]]`).
 - `FieldSelector` calls `LoadRestrictions.check!/2` with `path ++ [name]` at

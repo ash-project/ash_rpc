@@ -32,6 +32,32 @@ AshRpc.Manifest.Decorator.decorate(manifest, mapping_source, opts \\ [])
   lookup or carrying no decorated override pair
   (`AshRpc.Introspection.type_field_name_overrides/2`).
 
+### What decoration raises
+
+- `AshRpc.Manifest.NameCollisionError`: two names map to one client name
+  ([Client Name Resolution](#client-name-resolution)).
+- `AshRpc.Manifest.UntypedStructError`: a wire entrypoint reaches an untyped
+  struct or an undeclared map-like custom type
+  ([Untyped Structs Are Rejected](#untyped-structs-are-rejected)).
+- `ArgumentError` when:
+  - a formatter returns a non-string or raises;
+  - two wire entrypoints share a name;
+  - a wire entrypoint's `load_restrictions` is not `:none`, `{:allow, tree}`
+    or `{:deny, tree}`, a `nil` tree or entry included
+    (`test/manifest/decorator_test.exs` "a malformed load_restrictions raises,
+    naming the entrypoint"). An `%AshRpc.Entrypoint{}` passed with the
+    `entrypoint:` option isn't decorated, so it isn't checked;
+  - the `custom_type_fields:` option is not a 1-arity function
+    (`test/manifest/custom_types_test.exs` "a custom_type_fields: value that
+    isn't a 1-arity function raises");
+  - a custom type declaration is invalid
+    ([Declared Custom Types](#declared-custom-types)).
+
+Loading the manifest is separate: `AshRpc.Manifest.fetch!/1` (what a
+profile's `manifest:` calls) raises `ArgumentError` for a Spark DSL module
+that persists no `:manifest` (`test/profile_test.exs` "AshRpc.Manifest.fetch!/1
+raises for a Spark DSL module that persists no manifest").
+
 ## `AshRpc.MappingSource` Callbacks
 
 | Callback | Returns | Used for |
@@ -174,7 +200,7 @@ The per-action contract returned by `entrypoint/1`. Defaults are from
 | Field | Default | Runtime effect |
 |-------|---------|----------------|
 | `name` | — | Wire action name; key in `custom.ash_rpc.entrypoints`, matched against `params["action"]`. Duplicate names raise `ArgumentError` at decoration |
-| `domain` | `nil` | Passed as `domain:` to bulk update/destroy, and in the error scope, where it selects the profile's `error_handler/1` and `show_raised_errors?/1` ([errors](errors.md)) |
+| `domain` | `nil` | Passed as `domain:` to every Ash call the request makes (`run_action` and `validate_action`), and in the error scope, where it selects the profile's `error_handler/1` and `show_raised_errors?/1` ([errors](errors.md)) |
 | `resource` | — | Resource the action runs on |
 | `action` | — | Action name, resolved through `AshRpc.Introspection.get_action!/3` on the runtime's action lookup |
 | `read_action` | `nil` | Read action used to load the update/destroy target (also in `validate_action`); `nil` = the resource's primary read ([pipeline](pipeline.md)) |
@@ -353,8 +379,8 @@ both pass.
 **Undeclared map-like custom types.** A custom `use Ash.Type` node that is
 still `kind: :unknown` after decoration (no declared fields) is rejected when
 its module is map-like at that use:
-`AshRpc.Introspection.map_like_custom_type?(module, constraints)` (`@doc
-false`) is true for a loadable Ash type whose
+`AshRpc.Introspection.map_like_custom_type?(module, constraints)` (public,
+for extensions' own checks) is true for a loadable Ash type whose
 `Ash.Type.storage_type(module, constraints)` is `:map`, or whose
 `composite?(constraints)` is true. Storage is checked first, and neither
 callback is rescued. The constraints are the node's, the ones given where it

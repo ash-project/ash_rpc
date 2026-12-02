@@ -97,7 +97,11 @@ and formats them like a normal response.
 
 ### 1. `Pipeline.parse_request(runtime, ctx, params, opts \\ [])`
 
-Returns `{:ok, %AshRpc.Request{}}` or `{:error, reason}`. Fails fast; in order:
+Returns `{:ok, %AshRpc.Request{}}` or `{:error, reason}`. The steps run in
+order, and the first one that fails ends the parse, with two exceptions:
+`input` errors (key misses and malformed union values) are collected into one
+response, and `filter`/`sort` errors are collected on `Request.query_errors`
+and reported when the query runs (step 9). In order:
 
 1. Resolves every param key through the `:params` vocabulary (`getBy` →
    `:get_by`, `metadataFields` → `:metadata_fields` under `:camel_case`;
@@ -247,8 +251,13 @@ changeset or action input without executing it and sends its errors through
   options, and both are only added to what `run_action` executes; Ash's own
   filter, load and page checks only run then too. So such a request can
   validate and fail in `run_action`. Errors stage 1 returns directly (field
-  selection, envelope shapes, `getBy`, `identity`, `input` keys) are reported
-  by both. Both limitations are in the `AshRpc.Validation` moduledoc.
+  selection when `fields` is sent, envelope shapes, `getBy`, `input` keys),
+  and identity errors, are reported by both.
+- `fields` is optional, so a read or typed generic action that `run_action`
+  rejects for a missing or empty `fields` validates.
+- These limitations are documented on `AshRpc.validate_action/4`
+  (`AshRpc.Validation`, `AshRpc.Pipeline` and `AshRpc.Request` are
+  `@moduledoc false`; their explanations are `#` comments).
 
 ## Transports
 

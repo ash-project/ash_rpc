@@ -34,8 +34,9 @@ A function with no callers in this repo is not necessarily dead code.
 | Change a consumer's code without being asked | Report the needed consumer changes, and leave any edits you were asked to make uncommitted |
 
 ### Rule 2: No References to Consumers
-Nothing under `lib/`, `test/` or `agent-docs/` (and nothing in this file) may
-name an extension built on ash_rpc. Anything client-specific (client-language
+Nothing under `lib/`, `test/`, `agent-docs/` or `documentation/`, nothing in
+`usage-rules.md` or `README.md`, and nothing in this file may name an
+extension built on ash_rpc. Anything client-specific (client-language
 names, generated-client wording) belongs in a `MappingSource`, a `Profile`, or
 the extension itself. When you need a neutral default, put it in a profile
 callback the way `stale_client_hint/0` does.
@@ -117,7 +118,7 @@ formatter.
 | **Type-driven field selection** | `lib/ash_rpc/field_processing/field_selector.ex`, `field_selector/validation.ex` |
 | **Result extraction** | `lib/ash_rpc/result_processor.ex`, `lib/ash_rpc/field_extractor.ex` |
 | **Value formatting** | `lib/ash_rpc/value_formatter.ex` (`input_formatter.ex` delegates to it; the pipeline formats output through it directly) |
-| **Field-name casing** | `lib/ash_rpc/field_formatter.ex`, `lib/ash_rpc/case.ex` |
+| **Field-name casing** | `lib/ash_rpc/field_formatter.ex`, `lib/ash_rpc/case.ex` (`AshRpc.Case` is public: extensions call it for the same casing) |
 | **Client-name resolution** | `lib/ash_rpc/client_names.ex` |
 | **Filter/sort name rewriting, filter value formatting** | `lib/ash_rpc/filter_input.ex`, `lib/ash_rpc/filter_input/invalid_value.ex` |
 | **Load-restriction normalization** | `lib/ash_rpc/load_restrictions.ex` (`normalize/1` in `parse_request`, `check!/2` from the field selector) |
@@ -167,13 +168,27 @@ from an existing file of the same kind. Formats without comment syntax need a
 | [development-workflows.md](agent-docs/development-workflows.md) | Changing the pipeline, adding wire actions, fixtures and error reasons, consumer compatibility |
 | [testing.md](agent-docs/testing.md) | Suite layout, `ManifestBuilder`, varying the manifest, test patterns, full fixtures table |
 
+### Published Docs
+
+The README (the HexDocs landing page), the guides under `documentation/` and
+`usage-rules.md` ship in the Hex package and are written for extension
+authors. They follow Rule 2 and name only public modules; keep their examples
+in step with `lib/` and the `test/support/` wiring.
+
+| File | Purpose |
+|------|---------|
+| [README.md](README.md) | What ash_rpc is, installation, the four wiring steps, a short wire contract, errors, optional deps |
+| [building-an-extension.md](documentation/building-an-extension.md) | Extension-author guide: mapping source, manifest, profiles, transports, untyped structs, the toolkit, testing |
+| [wire-protocol.md](documentation/wire-protocol.md) | Request params, field selection, filter, sort, pagination, responses and the error object |
+| [usage-rules.md](usage-rules.md) | Quick reference and do/don't rules for projects that depend on ash_rpc |
+
 ### Feature Docs
 
 | Working On | See Documentation | Test Files |
 |------------|-------------------|------------|
 | **MappingSource, decoration, entrypoints, client names, formatters** | [features/decoration.md](agent-docs/features/decoration.md) | `test/manifest/decorator_test.exs`, `test/manifest/custom_test.exs`, `test/manifest/custom_types_test.exs`, `test/custom_type_fields_test.exs`, `test/manifest/redecorate_test.exs`, `test/untyped_struct_test.exs`, `test/entrypoint_test.exs`, `test/runtime_test.exs`, `test/profile_test.exs` |
 | **Pipeline stages, validation, transports, tenant, filter/sort/page, get actions** | [features/pipeline.md](agent-docs/features/pipeline.md) | `test/run_action_test.exs`, `test/validation_test.exs`, `test/context_test.exs`, `test/plug_test.exs`, `test/channel_test.exs`, `test/multitenancy_test.exs`, `test/filter_sort_test.exs`, `test/get_actions_test.exs` |
-| **Field selection, calculations, aggregates, nested query options, unions, load restrictions** | [features/field-selection.md](agent-docs/features/field-selection.md) | `test/field_selector_test.exs`, `test/untyped_struct_test.exs`, `test/typed_field_selection_test.exs`, `test/calculations_test.exs`, `test/aggregates_test.exs`, `test/nested_query_opts_test.exs`, `test/default_page_type_test.exs`, `test/load_restrictions_test.exs`, `test/result_output_test.exs`, `test/result_processor_test.exs`, `test/type_classification_test.exs`, `test/union_output_test.exs`, `test/keyword_tuple_test.exs`, `test/typed_struct_test.exs`, `test/generic_returns_test.exs`, `test/embedded_resources_test.exs` |
+| **Field selection, calculations, aggregates, nested query options, unions, load restrictions** | [features/field-selection.md](agent-docs/features/field-selection.md) | `test/field_selector_test.exs`, `test/untyped_struct_test.exs`, `test/typed_field_selection_test.exs`, `test/calculations_test.exs`, `test/aggregates_test.exs`, `test/nested_query_opts_test.exs`, `test/default_page_type_test.exs`, `test/load_restrictions_test.exs`, `test/result_output_test.exs`, `test/result_processor_test.exs`, `test/type_classification_test.exs`, `test/union_output_test.exs`, `test/keyword_tuple_test.exs`, `test/typed_struct_test.exs`, `test/generic_returns_test.exs`, `test/embedded_resources_test.exs`, `test/field_extractor_test.exs` |
 | **Value/input formatting, declared-only output, union input, unconstrained maps, name mapping, client-name resolution** | [features/formatting.md](agent-docs/features/formatting.md) | `test/value_formatter_test.exs`, `test/declared_output_test.exs`, `test/field_formatter_test.exs`, `test/field_name_translation_test.exs`, `test/union_input_test.exs`, `test/unconstrained_map_test.exs`, `test/complex_input_test.exs`, `test/client_names_test.exs`, `test/filter_input_test.exs` |
 | **Action metadata** | [features/action-metadata.md](agent-docs/features/action-metadata.md) | `test/action_metadata_test.exs` |
 | **Errors, handlers, wire error shape** | [features/errors.md](agent-docs/features/errors.md) | `test/errors_test.exs`, `test/error_protocol_test.exs`, `test/error_builder_golden_test.exs`, `test/error_formatter_test.exs`, `test/error_redaction_test.exs`, `test/ash_authentication_errors_test.exs` |
@@ -258,8 +273,12 @@ term only logged server-side (a map or struct becomes `unknown_error`, equally
 without the term). Request errors that
 a stale client could cause carry `details.hint` from the profile's `stale_client_hint/0`,
 and `action_not_found` carries `details.suggestion` from `action_not_found_suggestion/0`.
+Errors built from pipeline reasons skip both handlers; the errors found inside a
+`filter` or `sort` value are Ash errors on the query and reach them
+(`test/errors_test.exs` pins the bypass).
 Exceptions raised during `run_action`/`validate_action` are logged with their
-stacktrace and returned as `unknown_error`.
+stacktrace and returned as failures: `unknown_error` for an exception that isn't
+an Ash error, otherwise the type its `AshRpc.Error` impl gives.
 
 ### Core Patterns
 - **Type-driven dispatch**: `FieldSelector` and `ValueFormatter` both recurse on `{type, constraints}`
@@ -307,9 +326,12 @@ stacktrace and returned as `unknown_error`.
 | `pagination_not_supported` | `page` on a non-list action or an action without pagination, or nested `page` on a relationship whose read action has no pagination | Add pagination to that read action, or use bare `limit`/`offset` |
 | `invalid_calculation_argument` | A calculation argument value its type rejects, or a missing required one (field selection `args`, from Ash; or a filter `input`, checked by ash_rpc, sent or not); `path` ends at the calculation's `args` / `input` | Send a value of the argument's type |
 | `load_not_allowed` / `load_denied` | Requested field is outside the entrypoint's `{:allow, …}` list, or inside its `{:deny, …}` list | Change `load_restrictions` on the entrypoint (see `agent-docs/features/field-selection.md`) |
-| `invalid_union_input` "must be a map" | Bare value for a union input | Wrap it: `%{"member_name" => value}` |
-| `invalid_union_input` "does not contain any valid member key" | Map has no key naming a member | Use a member name from `vars.expectedMembers` |
-| `invalid_union_input` "contains multiple member keys" | More than one member key in the map | Send exactly one member key |
+| `invalid_union_input` "must be a map" | Bare value for a union input. `path` locates the union value (input keys as sent and array indexes), and the error is collected with the request's other input errors (`unknown_input`) | Wrap it: `%{"member_name" => value}` |
+| `invalid_union_input` "does not contain any valid member key" | Map has no key naming a member; `path` as above | Use a member name from `vars.expectedMembers` |
+| `invalid_union_input` "contains multiple member keys" | More than one member key in the map; `path` as above | Send exactly one member key |
+| `ArgumentError` "is a Spark DSL module that persists no :manifest" | `AshRpc.Manifest.fetch!/1` (a profile's `manifest:`) names a Spark DSL module that doesn't persist a manifest under `:manifest` | Persist the decorated manifest under `:manifest`, or name a module that exports `manifest/0` |
+| `ArgumentError` "custom_type_fields: must be a 1-arity function" | `decorate/3`'s `custom_type_fields:` option is `nil` or another non-function | Pass a 1-arity function of the type module, or leave the option out to use the mapping source's callback |
+| `ArgumentError` "invalid load_restrictions on wire entrypoint" | A wire entrypoint's `load_restrictions` isn't `:none`, `{:allow, tree}` or `{:deny, tree}` (a typo such as `{:allowed, …}`, a `nil` tree or entry) | Fix the entrypoint's `load_restrictions` (see `AshRpc.Entrypoint`) |
 | `AshRpc.RuntimeBoundaryTest` failure | Runtime code under `lib/ash_rpc/` calls `Ash.Resource.Info`, `Ash.DataLayer` or reads the app env (Rule 3) | Read shape from `runtime` lookups; allowlist only calls that classify runtime values, with a reason |
 | `reuse lint` failure | New file without an SPDX header | Add the header (or a `.license` sidecar) |
 
@@ -317,7 +339,7 @@ stacktrace and returned as `unknown_error`.
 
 - ✅ `mix check` passes (not just `mix test`)
 - ✅ Public API changes checked and tested against known consumers
-- ✅ No consumer names in `lib/`, `test/`, `agent-docs/` or this file
+- ✅ No consumer names in `lib/`, `test/`, `agent-docs/`, `documentation/`, `usage-rules.md`, `README.md` or this file
 - ✅ Runtime code reads shape from `runtime` lookups only (`test/runtime_boundary_test.exs`)
 - ✅ New files carry SPDX headers
 - ✅ Regression test written before the fix
