@@ -3,33 +3,25 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.Pipeline do
-  @moduledoc """
-  Implements the four-stage pipeline:
-  1. parse_request/4 - Parse and validate input with fail-fast
-  2. execute_ash_action/1 - Execute Ash operations
-  3. process_result/2 - Apply field selection
-  4. format_output/2 - Format for client consumption
+  @moduledoc false
 
-  ## Action shape
-
-  Stage 1 resolves the `AshRpc.Entrypoint` and reads its action from the
-  runtime's action lookup, so every downstream stage receives
-  `%Ash.Info.Manifest.Action{}`.
-  Consumers should rely on:
-
-    * `action.inputs` — unified arguments + accepted attributes, each carrying
-      a resolved `%Ash.Info.Manifest.Type{}` (no separate `:constraints` field;
-      constraints are folded into the resolved type).
-    * `action.returns` — `%Ash.Info.Manifest.Type{}` or `nil`.
-    * `action.pagination` — `%Ash.Info.Manifest.Pagination{}` (uses `:countable?`,
-      not `:countable`).
-    * `action.metadata` — list of `%Ash.Info.Manifest.Metadata{}` whose `:type`
-      is already resolved.
-
-  Raw-Ash fields (`arguments`, `accept`, `constraints`, `allow_nil_input`,
-  `require_attributes`) are NOT present. Use `AshRpc.Introspection.get_action!/3`
-  for manifest lookups in runtime code paths instead of `Ash.Resource.Info.action/2`.
-  """
+  # The four request stages `AshRpc.run_action/4` runs:
+  #
+  #   1. `parse_request/4` - resolve the entrypoint and parse the request
+  #   2. `execute_ash_action/1` - run the Ash query, changeset or action input
+  #   3. `process_result/2` - apply field selection to the result
+  #   4. `format_output/2` - format values and keys for the client
+  #
+  # `AshRpc.validate_action/4` runs stage 1 in validation mode, then
+  # `AshRpc.Validation.validate/1` and `format_output/2`. Failures from any
+  # stage are formatted by `error_response/3` / `format_response/2`.
+  #
+  # ## Action shape
+  #
+  # Stage 1 reads the entrypoint's action with
+  # `AshRpc.Introspection.get_action!/3`, whose doc gives the action shape every
+  # downstream stage relies on. On top of it, `action.get?` is also `true` when
+  # the entrypoint sets `get?` or `get_by` (`augment_action/2`).
 
   alias AshRpc.{
     ClientNames,
@@ -48,12 +40,16 @@ defmodule AshRpc.Pipeline do
 
   @page_keys [:limit, :offset, :count, :after, :before]
 
-  @doc """
-  Stage 1: Parse and validate request.
-
-  Converts raw request parameters into a structured Request with validated fields.
-  Fails fast on any invalid input - no permissive modes.
-  """
+  @doc false
+  # Stage 1: converts wire params into a `AshRpc.Request`, returning the first
+  # failing step's error as `{:error, reason}`; the `input` step's reason is
+  # the list of every key miss and malformed union value. Filter and sort
+  # errors are collected in `query_errors` instead, and surface when the
+  # action runs.
+  #
+  # Options: `:entrypoint` (use this `AshRpc.Entrypoint` instead of the
+  # `action` param) and `:validation_mode?` (set by `AshRpc.validate_action/4`:
+  # `fields` becomes optional, and field selection is skipped without it).
   @spec parse_request(AshRpc.Runtime.t(), AshRpc.Context.t(), map(), keyword()) ::
           {:ok, Request.t()} | {:error, term()}
   def parse_request(runtime, %AshRpc.Context{} = ctx, params, opts \\ []) do
@@ -132,12 +128,10 @@ defmodule AshRpc.Pipeline do
     end
   end
 
-  @doc """
-  Stage 2: Execute Ash action using the parsed request.
-
-  Builds the appropriate Ash query/changeset and executes it.
-  Returns the raw Ash result for further processing.
-  """
+  @doc false
+  # Stage 2: builds the Ash query, changeset or action input for the request
+  # and runs it, returning the raw Ash result. Updates and destroys run as a
+  # bulk action over `target_query/2`.
   @spec execute_ash_action(Request.t()) :: {:ok, term()} | {:error, term()}
   def execute_ash_action(%Request{} = request) do
     # The entrypoint's domain, for a resource that doesn't name its own.
@@ -157,17 +151,17 @@ defmodule AshRpc.Pipeline do
     end
   end
 
-  @doc """
-  Stage 3: Filter result fields using the extraction template.
-
-  Applies field selection to the Ash result using the pre-computed template.
-  Performance-optimized single-pass filtering.
-  A generic action whose `returns` is untyped data (`Introspection.untyped_data_type?/2`:
-  an unconstrained `:map`, `Ash.Type.Term`, or an array of either) returns its
-  value unchanged: no field selection, no normalization.
-  Handles metadata extraction for both read and mutation actions.
-  If the extraction template is empty for mutation actions (create/update), returns empty data.
-  """
+  @doc false
+  # Stage 3: applies field selection to the Ash result using the request's
+  # extraction template.
+  #
+  # A generic action whose `returns` is untyped data
+  # (`AshRpc.Introspection.untyped_data_type?/2`: an unconstrained `:map`,
+  # `Ash.Type.Term`, or an array of either) returns its value unchanged: no
+  # field selection, no normalization. A union return must be an
+  # `%Ash.Union{}` (else `invalid_union_return`). Metadata is added for read
+  # and mutation actions. A create, update or destroy requested with no
+  # fields returns `%{}` as data (with metadata on top, when there is some).
   @spec process_result(term(), Request.t()) :: {:ok, term()} | {:error, term()}
   def process_result({:error, error}, %Request{}), do: {:error, error}
 
@@ -320,15 +314,12 @@ defmodule AshRpc.Pipeline do
     end
   end
 
-  @doc """
-  Stage 4: Format output for client consumption.
-
-  Applies output field formatting and final response structure.
-
-  `format_response/2` handles failures raised before a `%Request{}` exists (action
-  discovery, identity resolution, parameter validation); errors are formatted the
-  same way as in `format_output/2` so both paths agree on the response shape.
-  """
+  @doc false
+  # Formats a failure (`%{success: false, errors: [map()]}`) for the client
+  # without a `AshRpc.Request`: each error's keys take the output formatter.
+  # Every failure goes through it: `error_response/3` (so every `run_action`
+  # failure) and `AshRpc.failure_response/3`.
+  @spec format_response(AshRpc.Runtime.t(), %{success: false, errors: [map()]}) :: map()
   def format_response(runtime, %{success: false, errors: _} = filtered_result) do
     format_output_data(filtered_result, runtime.output_formatter, nil)
   end
@@ -379,11 +370,10 @@ defmodule AshRpc.Pipeline do
     end
   end
 
-  @doc """
-  Stage 4: Format output for client consumption with type awareness.
-
-  Applies type-aware output field formatting and final response structure.
-  """
+  @doc false
+  # Stage 4: formats a stage-3 result, or a validation result, for the
+  # client: values by the action's return type, keys by the output formatter.
+  @spec format_output(map(), Request.t()) :: map()
   def format_output(filtered_result, %Request{} = request) do
     format_output_data(filtered_result, request.runtime.output_formatter, request)
   end

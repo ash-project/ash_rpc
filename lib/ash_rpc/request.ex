@@ -3,16 +3,19 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.Request do
-  @moduledoc """
-  Request data structure for the RPC pipeline.
+  @moduledoc false
 
-  Contains all parsed and validated request data needed for Ash execution.
-  Immutable structure that flows through the pipeline stages.
-  """
+  # The request `AshRpc.Pipeline.parse_request/4` builds and the later stages
+  # read: the resolved entrypoint and its manifest action (`action.get?` set
+  # for `get?`/`get_by` entrypoints), actor, tenant and Ash context, the Ash
+  # `select`/`load` and `extraction_template` from field selection, the action
+  # `input`, and `identity`, `get_by`, `filter`, `sort`, `pagination` and
+  # `show_metadata`. Filter and sort errors are not returned by stage 1: they
+  # are kept in `query_errors` and added to the query when the action runs.
 
   @type t :: %__MODULE__{
           resource: module(),
-          action: map(),
+          action: Ash.Info.Manifest.Action.t(),
           tenant: term(),
           actor: term(),
           context: map(),

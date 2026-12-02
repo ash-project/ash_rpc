@@ -10,29 +10,71 @@ defmodule AshRpc.Profile do
         use AshRpc.Profile, manifest: MyApp.Manifest
       end
 
-  `manifest:` names a module resolved with `AshRpc.Manifest.fetch!/1`. Omit it
-  and define `manifest/0` yourself to compute the manifest differently.
-  Defaults: `error_handler/1` → `AshRpc.DefaultErrorHandler`,
-  `show_raised_errors?/1` → `false`, `show_policy_breakdowns?/0` → `false`,
-  `stale_client_hint/0` → `default_stale_client_hint/0`,
-  `action_not_found_suggestion/0` → `default_action_not_found_suggestion/0`.
-  `error_handler/1` and `show_raised_errors?/1` receive `nil` before an
-  entrypoint is resolved.
+  `manifest:` names a module whose manifest `AshRpc.Manifest.fetch!/1` reads.
+  Omit it and define `manifest/0` yourself to get the manifest another way.
+
+  `use AshRpc.Profile` defines every callback, and each can be overridden:
+
+    * `error_handler/1` returns `AshRpc.DefaultErrorHandler`.
+    * `show_raised_errors?/1` and `show_policy_breakdowns?/0` return `false`.
+    * `stale_client_hint/0` returns `default_stale_client_hint/0`.
+    * `action_not_found_suggestion/0` returns
+      `default_action_not_found_suggestion/0`.
+
+  A module that only declares `@behaviour AshRpc.Profile` must define all six.
+
+  `error_handler/1` and `show_raised_errors?/1` receive the entrypoint's
+  domain for errors from running or validating the action. They receive `nil`
+  for errors found while parsing the request, for exceptions that escape the
+  request's handling to `AshRpc.run_action/4` or `AshRpc.validate_action/4`,
+  and for `AshRpc.error_response/3`. An exception raised while
+  `validate_action/4` builds the query or changeset is reported with the
+  entrypoint's domain.
   """
 
+  @doc """
+  The decorated manifest. It is called once per request, so a hand-written
+  one should return a manifest built ahead of time.
+  """
   @callback manifest() :: Ash.Info.Manifest.t()
+
+  @doc """
+  The error handler for errors from `domain`, or `nil` for none.
+
+  A module is called as `module.handle_error(error, context)`, and
+  `{module, function, args}` as `apply(module, function, [error, context | args])`.
+  See `AshRpc.ErrorHandler` for which errors reach it.
+  """
   @callback error_handler(domain :: module() | nil) :: {module(), atom(), list()} | module() | nil
+
+  @doc """
+  When `true` for `domain`, an exception's own message reaches the client in
+  place of its `AshRpc.Error` output. An Ash error's `type` becomes its
+  underscored module name; an exception that isn't an Ash error is wrapped
+  first, so it stays `unknown_error`.
+  For development: it can expose internals.
+  """
   @callback show_raised_errors?(domain :: module() | nil) :: boolean()
+
+  @doc """
+  When `true`, a policy error's `message` is Ash's policy breakdown instead of
+  `"forbidden"`.
+  """
   @callback show_policy_breakdowns?() :: boolean()
 
   @doc """
   `details.hint` on request errors that a client generated from an older
-  manifest could cause (unknown fields or actions, missing inputs, disabled
-  filter/sort, denied loads, …). Return `nil` to omit the hint.
+  manifest could cause: unknown actions, fields or inputs, a missing `fields`
+  or `identity`, disabled filter or sort, denied loads, … (the types marked
+  *(hint)* in `AshRpc.ErrorBuilder`). Return `nil` to omit the hint.
   """
   @callback stale_client_hint() :: String.t() | nil
 
-  @doc "The client-neutral default for `c:stale_client_hint/0`."
+  @doc """
+  The default for `c:stale_client_hint/0`. It names no client, but assumes
+  one generated from the manifest; override the callback for hand-written
+  clients.
+  """
   @spec default_stale_client_hint() :: String.t()
   def default_stale_client_hint do
     "This error is most likely happening because the generated client used is not up to date with the running backend. Check that you are using the latest generated client, and/or that it has been regenerated after the last backend changes."
@@ -43,7 +85,7 @@ defmodule AshRpc.Profile do
   """
   @callback action_not_found_suggestion() :: String.t() | nil
 
-  @doc "The client-neutral default for `c:action_not_found_suggestion/0`."
+  @doc "The default for `c:action_not_found_suggestion/0`."
   @spec default_action_not_found_suggestion() :: String.t()
   def default_action_not_found_suggestion,
     do: "Check that the action name matches a configured entrypoint"

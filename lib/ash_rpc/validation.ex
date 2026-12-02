@@ -3,32 +3,29 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.Validation do
-  @moduledoc """
-  `validate_action` without executing anything: builds the action's query,
-  changeset or action input natively and reports its errors through
-  `AshRpc.Errors`, so error types match `run_action` (`required`,
-  `invalid_attribute`, `invalid_argument`, …).
+  @moduledoc false
 
-  Update/destroy targets are read from the query `run_action` narrows
-  (`AshRpc.Pipeline.target_query/2`: identity keys by client name, the
-  entrypoint's `identities`, scalar values) with the entrypoint's
-  `read_action` (primary read when unset), so records hidden by it look
-  missing and identity errors match `run_action`'s.
-
-  Known limitations, where `validate_action` can succeed and `run_action`
-  fail:
-
-    * Atomic validations on update/destroy only run during execution.
-    * Filter, sort and nested query-option errors are not applied: the ones
-      `AshRpc.FilterInput` collects (on `Request.query_errors`, or a
-      relationship's load query) are only added to what `run_action`
-      executes, and Ash's own filter, load and page checks only run then.
-      Errors stage 1 returns directly (field selection, envelope shapes,
-      `getBy`, `identity`, `input` keys) are reported by both.
-  """
+  # `validate_action` without executing anything: builds the action's query,
+  # changeset or action input natively and reports its errors the way
+  # `run_action` does (`required`, `invalid_attribute`, `invalid_argument`,
+  # …): Ash errors through `AshRpc.Errors`, pipeline reasons from the target
+  # query (`invalid_identity`, `missing_identity`) through
+  # `AshRpc.ErrorBuilder`.
+  #
+  # Update/destroy targets are read from the query `run_action` runs its bulk
+  # action over (`AshRpc.Pipeline.target_query/2`: identity keys by client
+  # name, the entrypoint's `identities`, scalar values) with the entrypoint's
+  # `read_action` (primary read when unset), so records hidden by it look
+  # missing (`not_found`) and identity errors match `run_action`'s.
+  #
+  # What it doesn't check, where `run_action` can still fail, is documented on
+  # `AshRpc.validate_action/4`.
 
   alias AshRpc.{ErrorBuilder, Errors, Pipeline, Request}
 
+  # Validates a request parsed with `validation_mode?: true`. Returns the
+  # atom-keyed, unformatted result; `AshRpc.validate_action/4` formats it.
+  # Exceptions are rescued into errors.
   @spec validate(Request.t()) :: %{success: true} | %{success: false, errors: [map()]}
   def validate(%Request{} = request) do
     opts = [

@@ -6,21 +6,83 @@ defmodule AshRpc do
   @moduledoc """
   Client-agnostic RPC runtime for Ash.
 
-  Each extension mounts its own endpoint and calls these functions with its
-  `AshRpc.Profile`. Responses are client-formatted maps (never tuples):
-  `%{"success" => true, "data" => …}` or `%{"success" => false, "errors" => […]}`,
-  with key casing from the manifest's output formatter. Exceptions raised
-  while handling a request are logged with their stacktrace and returned as
-  `unknown_error` failure responses.
+  An extension builds an `Ash.Info.Manifest`, decorates it with
+  `AshRpc.Manifest.Decorator.decorate/3` (driven by its `AshRpc.MappingSource`)
+  and names it in an `AshRpc.Profile`. Its endpoint then calls this module with
+  that profile:
+
+    * `run_action/4` runs the action a wire request names.
+    * `validate_action/4` checks a wire request without running the action.
+    * `error_response/3` and `failure_response/3` build the same failure
+      response for errors raised outside a request, for example in the
+      endpoint's own auth step.
+
+  `AshRpc.Plug` and `AshRpc.Channel` call `run_action/4` and
+  `validate_action/4` for Plug and Phoenix channel endpoints.
+
+  Every function returns a map, never a tuple, with keys cased by the
+  manifest's output formatter.
   """
 
   require Logger
 
   alias AshRpc.{Context, Pipeline, Runtime, Validation}
 
+  @typedoc """
+  Where the actor, tenant and Ash context come from: a `Plug.Conn`, a
+  `Phoenix.Socket` or an `AshRpc.Context` (see `AshRpc.Context.from_source/1`).
+  """
   @type source :: Plug.Conn.t() | Phoenix.Socket.t() | Context.t()
+
+  @typedoc """
+  Options: `:manifest` replaces the profile's manifest, and `:entrypoint` runs
+  that entrypoint instead of the one the `action` param names (see
+  `run_action/4`).
+  """
   @type opts :: [manifest: Ash.Info.Manifest.t(), entrypoint: AshRpc.Entrypoint.t()]
 
+  @doc """
+  Runs the action that `params` names and returns the response map.
+
+  `params` is the decoded request, with top-level keys under the output
+  formatter's client names: `action`, `input`, `fields`, `identity`, `getBy`,
+  `filter`, `sort`, `page`, `tenant` and `metadataFields` (under
+  `:camel_case`). A `tenant` param overrides the tenant from `source`.
+
+  Options:
+
+    * `:manifest` - a decorated manifest to use instead of `profile.manifest()`.
+    * `:entrypoint` - an `AshRpc.Entrypoint` to run instead of the one the
+      `action` param names. It isn't decorated, so decoration's checks don't
+      apply to it: a malformed `load_restrictions` reads as no restriction.
+      Its resource and action must be in the manifest.
+
+  Returns one of:
+
+    * `%{"success" => true, "data" => data}`. With action metadata, a
+      create, update or destroy also has a top-level `"metadata"` key, and a
+      read merges it into each record.
+    * `%{"success" => false, "errors" => errors}`. Each error is a map of
+      `type`, `message`, `shortMessage`, `vars`, `fields` and `path` (under
+      `:camel_case`), sometimes with `details` or `errorId`.
+
+  An exception raised while handling the request is logged with its
+  stacktrace and returned as a failure, handled without a domain or Ash
+  context (`error_handler(nil)`, `show_raised_errors?(nil)`, context `%{}`).
+  An exception that isn't an Ash error becomes `unknown_error`; with
+  `show_raised_errors?(nil)` `true` it keeps that type, and its message is
+  shown.
+
+  Raises `ArgumentError` when the manifest has no `custom.ash_rpc`
+  decoration, and re-raises an exception from `profile.manifest()`.
+
+      AshRpc.run_action(
+        MyApp.RpcProfile,
+        %AshRpc.Context{actor: current_user, tenant: "org_1"},
+        %{"action" => "list_posts", "fields" => ["id", "title"]}
+      )
+      #=> %{"success" => true, "data" => [%{"id" => "…", "title" => "Hello"}]}
+  """
   @spec run_action(module(), source(), map(), opts()) :: map()
   def run_action(profile, source, params, opts \\ []) do
     runtime = Runtime.new(profile, opts)
@@ -42,6 +104,41 @@ defmodule AshRpc do
     e -> rescued_response(profile, e, __STACKTRACE__, opts)
   end
 
+  @doc """
+  Checks the request in `params` without running its action, and returns the
+  response map.
+
+  Takes the same `source`, `params` and options as `run_action/4`, and raises
+  the same `ArgumentError`. It builds the action's query, changeset or action
+  input and reports its errors as `run_action/4` would (`required`,
+  `invalid_attribute`, `invalid_argument`, …). An update or destroy reads its
+  target record the way `run_action/4` finds it (the identity, the
+  entrypoint's `read_action`), so a record that read hides is `not_found`.
+
+  Returns `%{"success" => true}`, with no `data`, or
+  `%{"success" => false, "errors" => errors}`.
+
+  It can succeed where `run_action/4` fails:
+
+    * Atomic validations on an update or destroy only run when the action runs.
+    * Errors inside a `filter` or `sort` value, top level or in a
+      relationship's query options, aren't reported: ash_rpc only adds them to
+      the query `run_action/4` runs, and Ash's own filter, load and page
+      checks only run then.
+    * `fields` is optional. Without it (or with `[]`) field selection is
+      skipped, so a read or typed generic action that `run_action/4` rejects
+      for a missing `fields` validates.
+
+  Both report the errors in the request itself (field selection when `fields`
+  is sent, `getBy`, `input` keys, the `tenant` param) and identity errors.
+
+      AshRpc.validate_action(
+        MyApp.RpcProfile,
+        %AshRpc.Context{actor: current_user},
+        %{"action" => "create_post", "input" => %{"title" => "Hello"}}
+      )
+      #=> %{"success" => true}
+  """
   @spec validate_action(module(), source(), map(), opts()) :: map()
   def validate_action(profile, source, params, opts \\ []) do
     runtime = Runtime.new(profile, opts)
@@ -58,12 +155,41 @@ defmodule AshRpc do
     e -> rescued_response(profile, e, __STACKTRACE__, opts)
   end
 
-  @doc "Client-formatted failure response for a pipeline error reason or exception."
+  @doc """
+  The failure response `run_action/4` would send for `reason`: an exception,
+  an Ash error, a list of them, or a pipeline reason (the error types it
+  becomes are listed in `AshRpc.ErrorBuilder`).
+
+  It is handled without a domain or Ash context (`error_handler(nil)`,
+  `show_raised_errors?(nil)`, context `%{}`). Takes the `:manifest` option.
+
+      AshRpc.error_response(MyApp.RpcProfile, Ash.Error.Query.NotFound.exception([]))
+      #=> %{"success" => false, "errors" => [%{"type" => "not_found", …}]}
+  """
   @spec error_response(module(), term(), opts()) :: map()
   def error_response(profile, reason, opts \\ []),
     do: Pipeline.error_response(Runtime.new(profile, opts), reason, nil)
 
-  @doc "Client-formatted failure response for already-built error maps."
+  @doc """
+  A failure response for error maps you built yourself, with atom keys
+  (`:type`, `:message`, `:short_message`, `:vars`, `:fields`, `:path`).
+
+  Only the keys are formatted for the client: no `AshRpc.Error` protocol, error
+  handler or client naming of `fields` and `path` applies. Takes the
+  `:manifest` option.
+
+      AshRpc.failure_response(MyApp.RpcProfile, [
+        %{
+          type: "rate_limited",
+          message: "Too many requests",
+          short_message: "Rate limited",
+          vars: %{},
+          fields: [],
+          path: []
+        }
+      ])
+      #=> %{"success" => false, "errors" => [%{"type" => "rate_limited", "shortMessage" => "Rate limited", …}]}
+  """
   @spec failure_response(module(), [map()], opts()) :: map()
   def failure_response(profile, errors, opts \\ []) when is_list(errors),
     do: Pipeline.format_response(Runtime.new(profile, opts), %{success: false, errors: errors})

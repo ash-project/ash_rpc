@@ -4,35 +4,64 @@
 
 defmodule AshRpc.ErrorHandler do
   @moduledoc """
-  Behaviour for custom RPC error handlers.
+  Behaviour for error handlers, which can rewrite or drop each error before it
+  reaches the client. A profile picks one per domain with
+  `c:AshRpc.Profile.error_handler/1`.
 
-  Error handlers allow you to customize how errors are transformed
-  and presented to clients. They are called after the
-  Error protocol transformation but before the final response.
+  ## Which errors reach a handler
+
+  Ash errors and exceptions do, after the `AshRpc.Error` protocol has turned
+  each into an error map. So do the errors ash_rpc finds inside a `filter` or
+  `sort` value (top level or in a relationship's query options), because it
+  adds them to the Ash query as Ash errors.
+
+  The other errors ash_rpc builds from a problem in the request never do:
+  `action_not_found`, `unknown_field`, `unknown_input` for an `input` key,
+  `invalid_identity`, `load_denied` and the other types listed in
+  `AshRpc.ErrorBuilder`. Don't rely on a handler to redact them.
+
+  ## Order
+
+  When the entrypoint's resource defines `handle_rpc_error/2`, it gets each
+  error first, with the same arguments. The profile's handler then gets what
+  it returns.
+  Returning `nil` drops the error, and no later handler sees it.
+
+  A handler that raises or throws fails closed: the client gets an
+  `internal_error` with an `errorId` instead of the error, and the failure is
+  logged with that id.
+
+  ## The error
+
+  The map has atom keys (`:type`, `:message`, `:short_message`, `:vars`,
+  `:fields`, `:path`, and sometimes `:details`). Names in `:fields` and
+  `:path` are still internal field names: client names and key casing are
+  applied after the handlers run. An error found inside a `filter` value is
+  the exception: its `:path` already holds client names and the keys as the
+  client sent them.
 
   ## Context
 
   The context passed to `handle_error/2` is the request's Ash context map
   (`%AshRpc.Context{}.context`: the `Ash.PlugHelpers` context on a conn, or
-  the `ash_context` socket assign). Errors raised before the entrypoint
-  resolves, and exceptions rescued at the top level, get `%{}`.
+  the `ash_context` socket assign). Errors found while parsing the request,
+  exceptions that escape to `AshRpc.run_action/4` or
+  `AshRpc.validate_action/4`, and `AshRpc.error_response/3` get `%{}`.
 
   The domain is not part of the context: the profile picks a handler per
   domain through `error_handler/1`.
 
-  ## Example Implementation
+  ## Example
 
       defmodule MyApp.CustomErrorHandler do
         @behaviour AshRpc.ErrorHandler
+        require Logger
 
-        def handle_error(error, context) do
-          # Add custom error tracking
-          Logger.error("RPC Error: \#{inspect(error)}")
+        @impl true
+        def handle_error(error, _context) do
+          Logger.error("RPC error: \#{inspect(error)}")
 
-          # Customize error format
-          error
-          |> Map.put(:timestamp, DateTime.utc_now())
-          |> Map.update(:message, "Error", &translate_message/1)
+          Map.update(error, :message, "Error", &translate_message/1)
         end
 
         defp translate_message(message) do
@@ -43,12 +72,10 @@ defmodule AshRpc.ErrorHandler do
   """
 
   @doc """
-  Handles an error by transforming it before sending to the client.
+  Returns the error map, changed or not, or `nil` to drop it.
 
-  Receives an error map that has already been processed by the Error protocol,
-  and a context map with additional information.
-
-  Should return a modified error map or nil to filter out the error.
+  `error` is the map described in the module doc, and `context` the request's
+  Ash context map.
   """
   @callback handle_error(error :: map(), context :: map()) :: map() | nil
 end

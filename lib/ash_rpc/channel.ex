@@ -14,15 +14,21 @@ if Code.ensure_loaded?(Phoenix.Channel) do
           def join("rpc:" <> _, _payload, socket), do: {:ok, socket}
         end
 
-    Handles `"run"` and `"validate"` (always `{:reply, {:ok, result}, socket}`;
-    success or failure is in the body, and pipeline exceptions become wire
-    errors) and replies `{:error, %{reason: "Unknown event: …", payload: …}}`
-    to anything else. Phoenix encodes the reply in the channel process, so
-    untyped data Jason can't encode crashes the channel.
+    `profile:` is required and is the only option. `use Phoenix.Channel` must
+    come first. The app owns `join/3`, topics and socket auth.
 
-    Actor, tenant and context come from
-    `socket.assigns[:ash_actor | :ash_tenant | :ash_context]`; a `tenant`
-    param overrides the tenant. The app owns `join/3`, topics and socket auth.
+    Handles `"run"` and `"validate"`, always replying
+    `{:reply, {:ok, result}, socket}`: success or failure is in the body, and
+    an exception while handling the request becomes a wire error. Any other
+    event gets `{:error, %{reason: "Unknown event: …", payload: …}}`. Two
+    things crash the channel instead: a manifest without `custom.ash_rpc`
+    decoration (the `ArgumentError` from `AshRpc.run_action/4`), and untyped
+    data Jason can't encode, since Phoenix encodes the reply in the channel
+    process.
+
+    Actor, tenant and Ash context come from the socket's `:ash_actor`,
+    `:ash_tenant` and `:ash_context` assigns; a `tenant` param overrides the
+    tenant.
 
     The injected `handle_in/3` includes a catch-all, so don't define further
     `handle_in/3` clauses. For extra events, skip the macro and call
@@ -45,9 +51,22 @@ if Code.ensure_loaded?(Phoenix.Channel) do
       end
     end
 
+    @doc """
+    Runs `params` with `AshRpc.run_action/4` for the socket's actor, tenant
+    and context, and returns the response map.
+
+        def handle_in("rpc_run", params, socket),
+          do: {:reply, {:ok, AshRpc.Channel.run(MyApp.RpcProfile, socket, params)}, socket}
+    """
     @spec run(module(), Phoenix.Socket.t(), map()) :: map()
     def run(profile, socket, params), do: AshRpc.run_action(profile, socket, params)
 
+    @doc """
+    Checks `params` with `AshRpc.validate_action/4` for the socket's actor,
+    tenant and context, and returns the response map.
+
+        AshRpc.Channel.validate(MyApp.RpcProfile, socket, params)
+    """
     @spec validate(module(), Phoenix.Socket.t(), map()) :: map()
     def validate(profile, socket, params), do: AshRpc.validate_action(profile, socket, params)
   end
