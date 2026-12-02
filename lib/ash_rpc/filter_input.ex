@@ -12,7 +12,10 @@ defmodule AshRpc.FilterInput do
   `Ash.Error.Query.NoSuchFilterPredicate`), carrying the name as sent.
   Ash would otherwise accept an internal name the client never sees (e.g.
   `view_count` under `:camel_case`). A relationship to a resource the mapping
-  source doesn't expose is unknown too, as in field selection.
+  source doesn't expose is unknown too, as in field selection. Atom keys are
+  internal names from server-side callers and are passed to Ash as they are,
+  as are keyword and struct statements and a field's operators given as a
+  keyword list or struct.
 
   Operator values are formatted as client input with the type the field's
   operator takes (its manifest `rhs`), so structured values (typed maps and
@@ -20,32 +23,42 @@ defmodule AshRpc.FilterInput do
   that type, since Ash's `==` and `has` compare a value as given. Structured
   values are cast as input with their constraints applied, as the same action
   input would be stored; scalars are coerced as Ash coerces filter values
-  (`Ash.Type.coerce/3`), without constraints or new atoms. A value the type can't cast is
-  `AshRpc.FilterInput.InvalidValue`. A bare value on a field is
-  `eq` and is formatted the same way. An operator the field's values can't be
-  compared with (`AshRpc.Introspection.filter_operator_allowed?/3`: anything
-  but `isNil` on a record, ordering on a structured value) is reported as
-  `Ash.Error.Query.NoSuchFilterPredicate`. A calculation's `input`
-  takes internal argument names, and each value is formatted with its
-  argument's type. A value `AshRpc.ValueFormatter.format_input/3` rejects
+  (`Ash.Type.coerce/3`): constraints are not applied (`gt: -1` on a `min: 0`
+  field is valid), no atom is created, and a list is not taken as a string.
+  A value the type can't cast is reported as an `invalid_filter_value` error.
+  A bare value on a field is `eq` and is formatted the same way. An operator
+  the field's values can't be compared with
+  (`AshRpc.Introspection.filter_operator_allowed?/3`: anything but `isNil` on
+  a record, ordering on a structured value) is reported as
+  `Ash.Error.Query.NoSuchFilterPredicate`. A calculation's `input` keys are
+  client argument names, resolved to internal names by exact lookup, and each
+  value is formatted with its argument's type. A value
+  `AshRpc.ValueFormatter.format_input/3` rejects
   drops its operator (the field, for a bare value or a calculation `input`)
-  and is reported as `AshRpc.FilterInput.InvalidValue`, one per reason; so is
-  an `input` argument name that is not a client name, an `in` value that is
-  not a list, and a value an operator's concrete type (`isNil`, `contains`)
-  can't cast. A calculation's arguments are checked as Ash would (required,
-  cast, constraints), with or without an `input`, so the error carries the
-  full path; Ash's own has only `[:filter]`.
+  and is reported as the `unknown_input` or `invalid_union_input` error an
+  action input would get, one per reason, with `path` running through the
+  filter; so is an `input` argument name that is not a client name
+  (`unknown_input`), and an `in` value that is not a list or a value an
+  operator's concrete type (`isNil`, `contains`) can't cast
+  (`invalid_filter_value`). A calculation's arguments are checked as Ash
+  would (required, cast, constraints), with or without an `input`, so the
+  `invalid_calculation_argument` error carries the full path; Ash's own has
+  only `[:filter]`.
 
   A statement (the filter, a list entry, an `and`/`or`/`not` operand, a
   relationship's condition) that is a string, number, boolean or null, an
   empty `and`/`or`, and a calculation `input` that is not a map are dropped
-  and reported as `InvalidValue` too.
+  and reported too (`invalid_filter`; `invalid_calculation_args` for the
+  `input`).
 
   A sort that is not a string or a list, and a list entry that is not a string
   (or an atom, an internal name), is reported as `Ash.Error.Query.InvalidSort`;
   a relationship, a calculation with required arguments and a field the
-  manifest marks unsortable as `Ash.Error.Query.UnsortableField`.
-  Callers add the errors to the query.
+  manifest marks unsortable as `Ash.Error.Query.UnsortableField`. A
+  relationship to a resource the mapping source doesn't expose is
+  `Ash.Error.Query.NoSuchField`, like any unknown name. A sort keeps each
+  entry's modifier (`split_sort_modifier/1`). Callers add the errors to the
+  query.
   """
 
   alias Ash.Info.Manifest
@@ -54,6 +67,14 @@ defmodule AshRpc.FilterInput do
   alias AshRpc.FilterInput.InvalidValue
   alias AshRpc.Manifest.Custom
 
+  @doc false
+  # Rewrites a filter statement's client names to internal ones for
+  # `Ash.Query.filter_input/2`. Returns `{statement, errors}`: `statement` is
+  # `nil` for a `nil` filter, and when the statement itself was dropped (a
+  # scalar statement, or a list whose every entry was dropped; a map whose
+  # every key was dropped gives `%{}`). `errors` are the exceptions described
+  # in the moduledoc, for the caller to add to the query. The pipeline calls
+  # it for the top-level `filter`, field selection for a relationship's.
   @spec parse(AshRpc.Runtime.t(), module(), term()) :: {term(), [Exception.t()]}
   def parse(_rt, _resource, nil), do: {nil, []}
 
@@ -64,6 +85,13 @@ defmodule AshRpc.FilterInput do
     end
   end
 
+  @doc false
+  # Rewrites a sort (a comma-separated string or a list of entries) to a sort
+  # string with internal names and the modifiers kept, for
+  # `Ash.Query.sort_input/2`. Returns `{sort | nil, errors}`: `nil` for a
+  # `nil` sort or when no entry survived. A relationship to an unexposed
+  # resource is `Ash.Error.Query.NoSuchField`, like any unknown name; one to an
+  # exposed resource is `Ash.Error.Query.UnsortableField`.
   @spec parse_sort(AshRpc.Runtime.t(), module(), term()) :: {String.t() | nil, [Exception.t()]}
   def parse_sort(_rt, _resource, nil), do: {nil, []}
 
@@ -86,8 +114,8 @@ defmodule AshRpc.FilterInput do
   def parse_sort(_rt, _resource, sort), do: {nil, [invalid_sort(sort)]}
 
   @doc """
-  Splits a sort entry's leading modifier from the field name, as `parse_sort/3`
-  reads it: `"++"` (ascending, nils first), `"--"` (descending, nils last),
+  Splits a sort entry's leading modifier from the field name, as a sort is
+  read: `"++"` (ascending, nils first), `"--"` (descending, nils last),
   `"+"`, `"-"`, or `""` for none.
 
       iex> AshRpc.FilterInput.split_sort_modifier("--viewCount")

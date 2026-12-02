@@ -3,20 +3,19 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.FieldProcessing.FieldSelector.Validation do
-  @moduledoc """
-  Field validation helpers for the FieldSelector module.
+  @moduledoc false
 
-  Provides validation functions for checking field selections are valid
-  and properly structured.
-  """
+  # Field validation helpers for `AshRpc.FieldProcessing.FieldSelector`: they
+  # check that a field selection is well formed, and throw the field
+  # selector's pipeline reasons when it isn't.
 
-  @doc """
-  Checks for duplicate field names in a field selection list.
-
-  String names are resolved with `resolve` (client name → internal atom)
-  before comparing. Throws `{:duplicate_field, field_name, path}` if
-  duplicates are found.
-  """
+  @doc false
+  # Checks a selection list for a field named twice. String names (and string
+  # map keys) are resolved with `resolve` (client name to internal atom)
+  # before comparing; `{name, nested}` tuple names are compared unresolved.
+  # Throws `{:duplicate_field, name, path}` for the first duplicate, and
+  # `{:invalid_field_type, entry, path}` for an entry that is not a name, map
+  # or `{name, nested}` tuple. Returns `nil` otherwise.
   def check_for_duplicates(fields, path, resolve) when is_function(resolve, 1) do
     field_names =
       Enum.flat_map(fields, fn
@@ -38,11 +37,12 @@ defmodule AshRpc.FieldProcessing.FieldSelector.Validation do
     end
   end
 
-  @doc """
-  Validates that nested fields are non-empty for fields that require selection.
-
-  Throws appropriate errors if validation fails.
-  """
+  @doc false
+  # Requires `nested_fields` to be a non-empty list. Throws
+  # `{:unsupported_field_combination, error_type, field_name, nested_fields,
+  # path}` for a non-list and `{:requires_field_selection, error_type,
+  # field_name, path}` for `[]`; `error_type` (default `:relationship`) names
+  # the kind of field.
   def validate_non_empty(nested_fields, field_name, path, error_type \\ :relationship) do
     if not is_list(nested_fields) do
       throw({:unsupported_field_combination, error_type, field_name, nested_fields, path})

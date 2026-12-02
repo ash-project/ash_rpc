@@ -3,25 +3,38 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.InputFormatter do
-  @moduledoc """
-  Formats input data from client format to internal format.
+  @moduledoc false
 
-  Converts client-provided field names and values to the internal representation
-  expected by Ash actions. Top-level keys must be client input names
-  (`expected_keys/3`), and so must every nested key of a value
-  whose type carries decorated names. Misses are `{:unknown_input, key}` at
-  the top level and `{:unknown_input, key, path}` below it, all collected.
-  Delegates to ValueFormatter for recursive type-aware formatting of nested
-  values using `%Ash.Info.Manifest.Type{}` structs.
-  """
+  # Formats an action's input from client names and values to the internal
+  # form Ash takes. Top-level keys must be client input names
+  # (`expected_keys/3`), and so must every nested key of a value whose type
+  # carries decorated names.
+  #
+  # Each value is formatted by `AshRpc.ValueFormatter` with its input's
+  # manifest type, the way `AshRpc.ValueFormatter.format_input/3` formats one
+  # value. This module adds the action's top-level keys, which is why a
+  # nested reason's `path` starts with the top-level key here. Map values for
+  # a non-embedded resource input are then cast to that resource's struct;
+  # when the cast fails, the map is passed on for Ash to reject.
 
   alias Ash.Info.Manifest.Type
   alias AshRpc.{Introspection, ValueFormatter}
   alias AshRpc.Manifest.Custom
 
-  @doc """
-  Formats input data from client format to internal format.
-  """
+  @doc false
+  # Formats an action's input map from client names to internal names.
+  #
+  # `action` is an action name or an `%Ash.Info.Manifest.Action{}` (the
+  # pipeline passes the struct). A name the runtime's action lookup doesn't
+  # hold raises (`AshRpc.Introspection.get_action!/3`). String keys must be
+  # client input names; atom keys are taken as internal names, unchecked.
+  # Non-map input is returned as is.
+  #
+  # Returns `{:ok, input}` with atom keys, or `{:error, reasons}` with every
+  # reason in input order: `{:unknown_input, key}` for a top-level key, and
+  # for nested values `{:unknown_input, key, path}` and the
+  # `:invalid_union_input` reasons, each ending with a `path` that starts
+  # with the top-level key as sent (`t:AshRpc.ValueFormatter.input_error/0`).
   def format(data, resource, action_name_or_action, runtime) do
     {:ok, format_data(data, resource, action_name_or_action, runtime)}
   catch
@@ -70,11 +83,12 @@ defmodule AshRpc.InputFormatter do
   defp resolve_key(key, _expected_keys) when is_atom(key), do: {:ok, key}
   defp resolve_key(key, expected_keys), do: Map.fetch(expected_keys, key)
 
-  @doc """
-  Returns the `%{client_name => internal_name}` map for an action's inputs.
-  Reads the map precomputed onto the action's `custom.ash_rpc` when present and
-  computes it from the runtime's output formatter otherwise.
-  """
+  @doc false
+  # Returns the `%{client_name => internal_name}` map for an action's inputs:
+  # the map precomputed on the action's `custom.ash_rpc`, or, for an
+  # undecorated action, one built with
+  # `AshRpc.Introspection.format_input_name/4` (argument-name override, then
+  # the same-named field's client name, then the output formatter).
   def expected_keys(action, resource, runtime) do
     Custom.action_expected_input_keys(action) ||
       Map.new(action.inputs, fn input ->

@@ -5,10 +5,9 @@
 defmodule AshRpc.DoctestTest do
   use ExUnit.Case, async: true
 
+  doctest AshRpc.Case
   doctest AshRpc.ErrorFormatter
-  doctest AshRpc.FieldExtractor
   doctest AshRpc.FieldFormatter
-  doctest AshRpc.FieldProcessing.FieldSelector
   doctest AshRpc.FilterInput
   doctest AshRpc.Introspection
 end

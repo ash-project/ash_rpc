@@ -7,7 +7,10 @@ defmodule AshRpc.FieldFormatter do
   Formats internal field names for clients. Client names are resolved by
   `AshRpc.ClientNames`, never parsed.
 
-  Supports built-in formatters and custom formatter functions.
+  Supports the built-in formatters `:camel_case`, `:pascal_case` and
+  `:snake_case`, and custom `{module, function}` and
+  `{module, function, extra_args}` formatters
+  (`t:AshRpc.MappingSource.formatter/0`).
   """
 
   import AshRpc.Case
@@ -16,20 +19,26 @@ defmodule AshRpc.FieldFormatter do
   alias AshRpc.Manifest.Custom
 
   @doc """
-  Formats a field name for client output, applying the client-name overrides
-  carried by a decorated `Ash.Info.Manifest.Resource` or `Ash.Info.Manifest.Type`.
+  Formats a field name for client output.
+
+  For an atom `field`, an override carried by a decorated
+  `Ash.Info.Manifest.Resource` or `Ash.Info.Manifest.Type` is used as is,
+  without further formatting. Otherwise, and for any other second argument
+  (a module, `nil`), the name goes through `format_field_name/2`. A string
+  `field` is always formatted, since overrides are keyed by internal atoms,
+  and any other term is returned unchanged.
 
   ## Examples
 
       iex> AshRpc.FieldFormatter.format_field_for_client(:user_name, nil, :camel_case)
       "userName"
 
-      iex> AshRpc.FieldFormatter.format_field_for_client("already_string", nil, :camel_case)
-      "alreadyString"
+      iex> AshRpc.FieldFormatter.format_field_for_client("user_name", nil, :camel_case)
+      "userName"
 
-  When the struct carries an override (e.g., `:is_active?` → `"isActive"`), the
-  override is used directly WITHOUT additional formatting. Module atoms and
-  `nil` fall back to the formatter.
+      iex> type = %Ash.Info.Manifest.Type{custom: %{ash_rpc: %{field_name_overrides: %{is_active?: "isActive"}}}}
+      iex> AshRpc.FieldFormatter.format_field_for_client(:is_active?, type, :camel_case)
+      "isActive"
   """
   def format_field_for_client(field, resource_or_type \\ nil, formatter)
 
@@ -48,7 +57,10 @@ defmodule AshRpc.FieldFormatter do
   def format_field_for_client(other, _resource, _formatter), do: other
 
   @doc """
-  Formats a map of fields, converting all keys using the specified formatter.
+  Formats the top-level keys of a map with `format_field_name/2`. Values,
+  nested maps included, are left untouched (`format_output_field_names/2` is
+  the recursive form), and non-atom keys are converted with `to_string/1`
+  first.
 
   ## Examples
 
@@ -69,10 +81,10 @@ defmodule AshRpc.FieldFormatter do
   and primitives are returned untouched, and non-atom/non-binary keys are left
   as-is.
 
-  Used for any payload that is handed to the client without going through a
-  type-driven formatter. RPC responses and an extension's own payloads (for
-  example error bodies it builds itself) can both use it, so their field names
-  agree.
+  Used for payloads that reach the client without a type-driven formatter.
+  ash_rpc formats its error maps with it (`AshRpc.ErrorFormatter.format/2`);
+  an extension can use it for its own payloads so that their key casing
+  matches.
 
   ## Examples
 
@@ -104,7 +116,19 @@ defmodule AshRpc.FieldFormatter do
   end
 
   @doc """
-  Formats a field name using the configured formatter.
+  Formats an internal field name with `formatter`
+  (`t:AshRpc.MappingSource.formatter/0`).
+
+  The built-in formatters convert from snake_case and return a name that is
+  already in their casing unchanged (`:snake_case` also converts a camelCase
+  name). The conversions are `AshRpc.Case`'s. A `{module, function}` or
+  `{module, function, extra_args}` formatter is called with the name as
+  given, followed by any extra arguments. Any other formatter raises
+  `ArgumentError`.
+
+  Formatting only goes from internal names to client names. Client names are
+  resolved by exact lookup (`AshRpc.ClientNames`), never by reversing a
+  formatter.
 
   ## Examples
 

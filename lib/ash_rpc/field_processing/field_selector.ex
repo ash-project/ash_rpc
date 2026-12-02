@@ -3,36 +3,35 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.FieldProcessing.FieldSelector do
-  @moduledoc """
-  Unified field selection processor using type-driven recursive dispatch.
+  @moduledoc false
 
-  This module mirrors the architecture of `ValueFormatter` and
-  `ResultProcessor`: all three dispatch on `AshRpc.Introspection.classify_type/2`.
-
-  ## Design Principle
-
-  The key insight is that field selection and value formatting are parallel
-  operations - both traverse composite types recursively based on type information.
-  By using the same dispatch pattern, we achieve consistency and simplicity.
-
-  ## Type Categories
-
-  Dispatch is driven by the manifest: the private `select_fields/4` classifies
-  an `%Ash.Info.Manifest.Type{}` and branches on the category. Every handler
-  takes a trailing `ctx` argument (a map carrying the `AshRpc.Runtime` plus
-  entrypoint-level feature flags).
-
-  | Category | Detection (`type_info.kind`) | Handler |
-  |----------|------------------------------|---------|
-  | Ash / embedded resource | `:resource`, `:embedded_resource` | `select_resource_fields/4` |
-  | Typed struct | struct/map with field-name overrides | `select_typed_struct_fields/4` |
-  | Typed Map/Keyword | `:map`/`:keyword` with fields | `select_typed_map_fields/5` |
-  | Tuple | `:tuple`, with or without field-name overrides | `select_tuple_fields/4` |
-  | Union | `:union` | `select_union_fields/5` |
-  | Array | `:array` | Recurse with `item_type` |
-  | Named type reference | `:type_ref` | Resolve via the runtime's type lookup, re-dispatch |
-  | Primitive | Default | Validate no fields requested |
-  """
+  # Field selection with type-driven recursive dispatch. The public entry
+  # point is `AshRpc.RequestedFieldsProcessor.process/5`, which delegates
+  # here. This module mirrors `AshRpc.ValueFormatter` and
+  # `AshRpc.ResultProcessor`: all three dispatch on the same manifest type
+  # classification.
+  #
+  # Dispatch is driven by the manifest: the private `select_fields/4`
+  # classifies an `%Ash.Info.Manifest.Type{}` with
+  # `AshRpc.Introspection.classify_type/2` (which resolves `:type_ref`s) and
+  # branches on the category. Handlers receive a `ctx` map carrying the
+  # `AshRpc.Runtime` and the entrypoint flags (`select_typed_map_fields/5`
+  # takes it fourth, before the error type).
+  #
+  # Categories (detection → handler):
+  #
+  #   * Ash / embedded resource: `:resource`, `:embedded_resource`, or a
+  #     struct/map whose module is a resource → `select_resource_fields/4`.
+  #   * Typed struct: a struct/map/keyword whose module has field-name
+  #     overrides → `select_typed_struct_fields/4`.
+  #   * Typed map: a struct/map/keyword with fields and no overrides →
+  #     `select_typed_map_fields/5` (error type `"map"` for a map,
+  #     `"field_constrained_type"` otherwise).
+  #   * Tuple: `:tuple`, with or without overrides → `select_tuple_fields/4`.
+  #   * Union: `:union` → `select_union_fields/5`.
+  #   * Array: `:array` → recurse with `item_type`.
+  #   * Primitive: anything else, and field-less structs/maps/keywords → no
+  #     fields may be requested.
 
   alias Ash.Info.Manifest.Type
   alias AshRpc.{ClientNames, FilterInput, Introspection, LoadRestrictions, ValueFormatter}
@@ -40,7 +39,9 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
   alias AshRpc.FieldProcessing.FieldSelector.Validation
   alias AshRpc.Manifest.Custom
 
-  @type select_result :: {select :: [atom()], load :: [term()], template :: [term()]}
+  # Attributes to select, the Ash load statement, and the extraction template
+  # for `AshRpc.ResultProcessor.process/4`.
+  @type select_result :: AshRpc.RequestedFieldsProcessor.select_result()
 
   @default_ctx_flags %{
     enable_filter?: true,
@@ -52,25 +53,14 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
   # Public API
   # ---------------------------------------------------------------------------
 
-  @doc """
-  Processes requested fields for a given resource and action.
-
-  Returns `{:ok, {select_fields, load_fields, extraction_template}}` or `{:error, error}`.
-
-  ## Parameters
-
-  - `runtime` - The `AshRpc.Runtime`
-  - `resource` - The Ash resource module
-  - `action_name` - The action name (atom)
-  - `requested_fields` - List of field selections (atoms, strings, or maps)
-
-  ## Examples
-
-  With a runtime whose manifest exposes `MyApp.Todo` and its `user` relationship:
-
-      process(runtime, MyApp.Todo, :read, [:id, :title, %{user: [:id, :name]}])
-      #=> {:ok, {[:id, :title], [{:user, [:id, :name]}], [:id, :title, {:user, [:id, :name]}]}}
-  """
+  @doc false
+  # See `AshRpc.RequestedFieldsProcessor.process/5` for the parameters,
+  # options and return value. Errors are thrown as pipeline reasons and
+  # caught here: a tuple, or a list of `{:invalid_calculation_arg_value, ...}`
+  # for rejected calculation argument values. `opts` sets the `ctx` flags
+  # (`:enable_filter?`, `:enable_sort?`, `:load_restrictions`); unknown keys
+  # are ignored. The template is reordered by `format_extraction_template/1`
+  # so that plain names come before `{name, nested}` pairs.
   @spec process(AshRpc.Runtime.t(), module(), atom(), list(), keyword()) ::
           {:ok, select_result()} | {:error, term()}
   def process(runtime, resource, action_name, requested_fields, opts \\ []) do

@@ -3,37 +3,37 @@
 # SPDX-License-Identifier: MIT
 
 defmodule AshRpc.FieldProcessing.Atomizer do
-  @moduledoc """
-  Applies a resource's field-name overrides to the top level of a field selection.
+  @moduledoc false
 
-  Only top-level names and the keys of top-level maps name fields on
-  `resource`; nested selections belong to each field's destination type and
-  are left as sent. `AshRpc.FieldProcessing.FieldSelector` applies
-  `atomize_field/3` at every resource level as it recurses, so the runtime
-  pipeline does not call `atomize_requested_fields/3`; it remains for callers
-  that pre-process selections (e.g. an extension validating stored queries).
-  """
+  # Applies a resource's field-name overrides to the top level of a field
+  # selection.
+  #
+  # Only top-level names and the keys of top-level maps name fields on
+  # `resource`; nested selections belong to each field's destination type and
+  # are left as sent. `AshRpc.FieldProcessing.FieldSelector` applies
+  # `atomize_field/3` at every resource level as it recurses, so the runtime
+  # pipeline does not call `atomize_requested_fields/3`; it remains, through
+  # `AshRpc.RequestedFieldsProcessor.atomize_requested_fields/3`, for callers
+  # that pre-process selections (e.g. an extension validating stored queries).
 
   alias AshRpc.Manifest.Custom
 
-  @doc """
-  Applies `resource`'s field-name overrides to the top level of `requested_fields`.
-
-  ## Examples
-
-      # With an override `is_active?: "isActive"` on MyApp.User:
-      atomize_requested_fields(["id", "isActive", %{"posts" => ["title"]}], MyApp.User, runtime)
-      #=> ["id", :is_active?, %{"posts" => ["title"]}]
-  """
+  @doc false
+  # Applies `resource`'s field-name overrides to the top level of
+  # `requested_fields`. Only override names map to atoms; other names stay
+  # strings.
+  #
+  #     # With an override `is_active?: "isActive"` on MyApp.User:
+  #     atomize_requested_fields(["id", "isActive", %{"posts" => ["title"]}], MyApp.User, runtime)
+  #     #=> ["id", :is_active?, %{"posts" => ["title"]}]
   def atomize_requested_fields(requested_fields, resource, runtime)
       when is_list(requested_fields) do
     Enum.map(requested_fields, &atomize_field(&1, resource, runtime))
   end
 
-  @doc """
-  Applies `resource`'s field-name overrides to one selection entry: a field
-  name, or the keys of a map. Other entries are returned unchanged.
-  """
+  @doc false
+  # Applies `resource`'s field-name overrides to one selection entry: a field
+  # name, or the keys of a map. Other entries are returned unchanged.
   def atomize_field(field_name, resource, runtime) when is_binary(field_name),
     do: original_name(field_name, resource, runtime)
 
