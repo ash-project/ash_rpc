@@ -230,6 +230,27 @@ defmodule AshRpc.KeywordTupleTest do
     end
   end
 
+  describe "selection nested into a tuple element" do
+    test "one element's nested selection is extracted" do
+      assert %{"success" => true, "data" => %{"label" => "route", "start" => %{"x" => 1.0}}} ==
+               run(%{
+                 "action" => "place_labelled_points",
+                 "fields" => ["label", %{"start" => ["x"]}]
+               })
+    end
+
+    test "several elements' nested selections in one map are extracted" do
+      assert %{
+               "success" => true,
+               "data" => %{"start" => %{"x" => 1.0}, "finish" => %{"x" => 3.0, "y" => 4.0}}
+             } ==
+               run(%{
+                 "action" => "place_labelled_points",
+                 "fields" => [%{"start" => ["x"], "finish" => ["x", "y"]}]
+               })
+    end
+  end
+
   describe "extraction templates" do
     setup do
       %{runtime: Runtime.new(@profile)}

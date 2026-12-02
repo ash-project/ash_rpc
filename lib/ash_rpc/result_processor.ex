@@ -4,32 +4,45 @@
 
 defmodule AshRpc.ResultProcessor do
   @moduledoc """
-  Extracts requested fields from RPC results using type-driven dispatch.
+  Result extraction: the pipeline cuts an action's result down to the
+  selected fields before formatting it for the client.
 
-  All type dispatch uses `%Ash.Info.Manifest.Type{}` — no raw Ash type atoms or
-  `{:array, _}` tuples in the primary dispatch path.
-
-  ## Type-Driven Extraction
-
-  ```
-  extract_value/5 (unified type-driven dispatch)
-     │
-     ├─> untyped data (Introspection.untyped_data_type?/2) → the value as is
-     ├─> extract_resource_value/4    (Ash Resources)
-     ├─> extract_typed_struct_value/4 (TypedStruct/NewType with field name mapping, not tuples)
-     ├─> extract_typed_map_value/4   (Map/Struct/Tuple/Keyword with fields; every tuple)
-     ├─> extract_union_value/4       (Ash.Type.Union)
-     ├─> extract_array_value/5       (Arrays - recurse)
-     └─> normalize_primitive/2       (Primitives)
-  ```
+  Its public part is `normalize_primitive/2`, which converts a value with no
+  type into the JSON-encodable shape extracted output has, for an extension
+  that sends such data itself.
   """
+
+  # Extracts the requested fields of an action result with type-driven
+  # dispatch. The result keeps internal (atom) keys: client names are applied
+  # afterwards by `AshRpc.ValueFormatter.format/5` on `:output`. Dispatch is on
+  # `%Ash.Info.Manifest.Type{}` (and manifest fields and relationships); a raw
+  # Ash type is not resolved here and is treated as a primitive.
+  #
+  #   extract_value/5 (unified type-driven dispatch)
+  #      │
+  #      ├─> untyped data (Introspection.untyped_data_type?/2) → the value as is
+  #      ├─> extract_resource_value/4    (Ash Resources)
+  #      ├─> extract_typed_struct_value/4 (TypedStruct/NewType with field name mapping, not tuples)
+  #      ├─> extract_typed_map_value/4   (Map/Struct/Tuple/Keyword with fields; every tuple)
+  #      ├─> extract_union_value/4       (Ash.Type.Union)
+  #      ├─> extract_array_value/4       (Arrays - recurse)
+  #      └─> normalize_primitive/2       (Primitives)
 
   alias Ash.Info.Manifest.Type
   alias AshRpc.{FieldExtractor, Introspection}
 
-  @doc """
-  Main entry point for processing Ash results.
-  """
+  @doc false
+  # Extracts the selected fields of an action result with the extraction
+  # template (the third element of the field selection's
+  # `{:ok, {select, load, template}}`).
+  #
+  # A page (`%Ash.Page.Offset{}`, `%Ash.Page.Keyset{}`) becomes
+  # `build_page_map/2` of its extracted results. `[]` stays `[]`, and a
+  # keyword list is one result. Any other list is extracted item by item:
+  # unloaded and forbidden items are dropped, `nil` items kept. Any other
+  # value is one result, typed by `determine_data_type/3` from the value and
+  # `resource`; with a non-list template, a struct result is returned as
+  # `Map.from_struct/1`. Keys stay internal atoms.
   @spec process(term(), map() | list(), module() | nil, AshRpc.Runtime.t()) :: term()
   def process(result, extraction_template, resource, rt) do
     case result do
@@ -52,11 +65,14 @@ defmodule AshRpc.ResultProcessor do
     end
   end
 
-  @doc """
-  Shapes an `%Ash.Page.Offset{}`/`%Ash.Page.Keyset{}` into the client page map.
-  Used for both top-level pagination and nested relationship pagination so the
-  shapes are identical by construction. Keyset cursors are nil on empty pages.
-  """
+  @doc false
+  # Shapes an `%Ash.Page.Offset{}`/`%Ash.Page.Keyset{}` into the page map.
+  # Used for both top-level pagination and nested relationship pagination so
+  # the shapes are identical by construction. Keyset cursors are nil on empty
+  # pages. Keys are internal atoms (offset: `limit`, `offset`, `count`,
+  # `results`, `has_more`, `type: :offset`; keyset: `before`, `after`,
+  # `limit`, `count`, `results`, `has_more`, `previous_page`, `next_page`,
+  # `type: :keyset`), named for the client when the output is formatted.
   def build_page_map(%Ash.Page.Offset{} = page, processed_results) do
     page
     |> Map.take([:limit, :offset, :count])
@@ -86,7 +102,10 @@ defmodule AshRpc.ResultProcessor do
   # Unified Type Lookup
   # ─────────────────────────────────────────────────────────────────────────────
 
-  @spec get_field_or_relationship(module() | nil, atom(), map() | nil) ::
+  @doc false
+  # The manifest field or relationship `field_name` of `resource`, from the
+  # runtime's resource lookup, or `nil`. The third argument is the runtime.
+  @spec get_field_or_relationship(module() | nil, atom(), AshRpc.Runtime.t() | nil) ::
           Ash.Info.Manifest.Field.t() | Ash.Info.Manifest.Relationship.t() | nil
   def get_field_or_relationship(nil, _field_name, _lookups), do: nil
 
@@ -101,12 +120,24 @@ defmodule AshRpc.ResultProcessor do
   # Type-Driven Extraction Dispatcher
   # ─────────────────────────────────────────────────────────────────────────────
 
+  @doc false
+  # Extracts `value` by `type` (an `%Ash.Info.Manifest.Type{}`, `Field{}` or
+  # `Relationship{}`; `nil` reads a map by `template` alone) with an
+  # extraction `template`. Untyped data is returned as produced, forbidden
+  # values are `nil`, and an unloaded value is `:skip` (dropped by the
+  # caller). `constraints` is ignored for manifest types; a raw Ash type is
+  # not resolved and is normalized as a primitive.
   @spec extract_value(
           term(),
-          atom() | tuple() | Ash.Info.Manifest.Type.t() | nil,
+          atom()
+          | tuple()
+          | Ash.Info.Manifest.Type.t()
+          | Ash.Info.Manifest.Field.t()
+          | Ash.Info.Manifest.Relationship.t()
+          | nil,
           keyword(),
           list(),
-          map() | nil
+          AshRpc.Runtime.t()
         ) :: term()
   def extract_value(value, type, constraints, template, rt)
 
@@ -379,9 +410,16 @@ defmodule AshRpc.ResultProcessor do
     end
   end
 
+  # Element positions come from the type, not the template: an entry that
+  # nests into an element (`{field, nested_template}`) carries no index.
   defp extract_typed_map_value(value, type_info, template, rt)
        when is_tuple(value) do
-    normalized = FieldExtractor.normalize_for_extraction(value, template)
+    positions =
+      type_info
+      |> Type.get_fields()
+      |> Enum.with_index(fn field, index -> %{field_name: field.name, index: index} end)
+
+    normalized = FieldExtractor.normalize_for_extraction(value, positions)
     extract_typed_map_value(normalized, type_info, template, rt)
   end
 
@@ -450,14 +488,25 @@ defmodule AshRpc.ResultProcessor do
   # ─────────────────────────────────────────────────────────────────────────────
 
   @doc """
-  Converts a value without a type into a JSON-encodable shape: keyword lists
-  become maps, `Duration`s become ISO 8601 strings, resource structs are cut
-  to their public fields (`%{}` for a resource the manifest doesn't carry),
-  other structs become maps, and forbidden fields are redacted. Typed values
-  fall back to this when a node carries no field types. The pipeline doesn't
-  apply it to untyped data (an unconstrained `:map` or `Ash.Type.Term`), which
-  is sent as the action produced it, except the attributes of a typed
-  resource selected whole. Call it to convert such data yourself.
+  Converts a value without a type into a JSON-encodable shape, recursively:
+
+    * `DateTime`, `Date`, `Time`, `NaiveDateTime` and `Duration` become
+      ISO 8601 strings, and `Decimal` and `Ash.CiString` strings.
+    * Atoms other than booleans and `nil` become strings.
+    * Keyword lists become maps with string keys, and an `%Ash.Union{}`
+      becomes `%{"member" => value}`.
+    * Resource structs are cut to their manifest fields (`%{}` for a resource
+      the manifest doesn't carry), and other structs become maps. Maps keep
+      their keys.
+    * Forbidden and unloaded values become `nil`.
+
+  Other values, tuples included, are returned unchanged.
+
+  Typed values fall back to this when a node carries no field types. The
+  pipeline doesn't apply it to untyped data (an unconstrained `:map` or
+  `Ash.Type.Term`), which is sent as the action produced it, except the
+  attributes of a typed resource selected whole. Call it to convert such data
+  yourself.
   """
   @spec normalize_primitive(term(), AshRpc.Runtime.t()) :: term()
   def normalize_primitive(nil, _rt), do: nil
@@ -593,10 +642,13 @@ defmodule AshRpc.ResultProcessor do
     end
   end
 
-  @doc """
-  Determines the `%Ash.Info.Manifest.Type{}` for a given data value.
-  Returns nil for unknown/primitive types.
-  """
+  @doc false
+  # Guesses the `%Ash.Info.Manifest.Type{}` of a top-level result from the
+  # value and the action's `resource`: `nil` or a resource struct is a
+  # resource type, a struct with field-name overrides a struct type, an
+  # `%Ash.Union{}` the first union field of `resource` (a heuristic; a bare
+  # union type when it has none), and a keyword list or tuple a field-less
+  # keyword or tuple type. Plain maps and primitives are `nil`.
   def determine_data_type(nil, resource, rt) do
     resolve_resource_type(resource, rt)
   end

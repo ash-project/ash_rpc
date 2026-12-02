@@ -136,6 +136,7 @@ defmodule AshRpc.Test.ManifestBuilder do
     {"place_keyword_options", AshRpc.Test.Place, :keyword_options},
     {"place_coordinates_info", AshRpc.Test.Place, :coordinates_info},
     {"place_geo_point", AshRpc.Test.Place, :geo_point},
+    {"place_labelled_points", AshRpc.Test.Place, :labelled_points},
     # Embedded, custom and typed-struct values
     {"create_project", AshRpc.Test.Project, :create},
     {"update_project", AshRpc.Test.Project, :update},

@@ -70,6 +70,25 @@ defmodule AshRpc.Test.Place do
       run fn _input, _context -> {:ok, {37.7749, -122.4194, 50}} end
     end
 
+    # Typed-map elements, for selections nested into a tuple element.
+    action :labelled_points, :tuple do
+      constraints fields: [
+                    label: [type: :string, allow_nil?: false],
+                    start: [
+                      type: :map,
+                      allow_nil?: false,
+                      constraints: [fields: [x: [type: :float], y: [type: :float]]]
+                    ],
+                    finish: [
+                      type: :map,
+                      allow_nil?: false,
+                      constraints: [fields: [x: [type: :float], y: [type: :float]]]
+                    ]
+                  ]
+
+      run fn _input, _context -> {:ok, {"route", %{x: 1.0, y: 2.0}, %{x: 3.0, y: 4.0}}} end
+    end
+
     action :geo_point, AshRpc.Test.GeoPoint do
       run fn _input, _context -> {:ok, {3.0, 4.0, true}} end
     end
