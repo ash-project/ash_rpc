@@ -7,13 +7,20 @@ defmodule AshRpc.Manifest.UntypedStructError do
   Raised during decoration when a wire entrypoint accepts or returns a struct
   type with no field types (`AshRpc.Introspection.untyped_struct?/1`), or a
   map-like custom type (`storage_type :map` or composite) without declared
-  fields (`AshRpc.MappingSource.custom_type_fields/1`).
+  fields (`c:AshRpc.MappingSource.custom_type_fields/1`, or
+  `AshRpc.Manifest.Decorator.decorate/3`'s `custom_type_fields:` option).
+  `AshRpc.Manifest.Decorator.check_untyped_structs!/4` raises it too, for an
+  entrypoint an extension serves itself.
 
-  Fields: `struct_module` (the struct's `instance_of`, `nil` for a bare
-  `:struct` and for a custom type, which the message and `path` name),
-  `entrypoint` (`%{name: wire_name, resource: module, action: atom}`) and
-  `path` (the root, such as `"returns"` or `"argument :session"`, followed by
-  the segments `AshRpc.Introspection.find_untyped_struct/2` returned).
+  Fields:
+
+    * `struct_module` — the struct's `instance_of`; `nil` for a bare
+      `:struct` and for a custom type, which the message and `path` name.
+    * `entrypoint` — `%{name: wire_name, resource: module, action: atom}`.
+    * `path` — the root (`"argument :name"`, `"attribute :name"`,
+      `"returns"`, `"<Resource> records"` or `"metadata :name"`), followed by
+      the segments of the walk, `[]` for array items (see
+      `AshRpc.Introspection.find_untyped_root/2`).
 
   `details/3` is public so extensions can word their own errors with the same
   explanation, alternatives and hint.
@@ -29,6 +36,7 @@ defmodule AshRpc.Manifest.UntypedStructError do
   """
   @type hint :: String.t() | (module() -> String.t() | nil) | nil
 
+  @typedoc "The error; see the module doc for its fields."
   @type t :: %__MODULE__{
           message: String.t(),
           struct_module: module() | nil,
