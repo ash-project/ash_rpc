@@ -28,4 +28,10 @@ defmodule AshRpc.ProfileTest do
   test "manifest: option resolves through AshRpc.Manifest.fetch!/1" do
     assert WithManifestOption.manifest() == AshRpc.Test.ManifestBuilder.manifest()
   end
+
+  test "AshRpc.Manifest.fetch!/1 raises for a Spark DSL module that persists no manifest" do
+    assert_raise ArgumentError,
+                 "AshRpc.Test.Domain is a Spark DSL module that persists no :manifest",
+                 fn -> AshRpc.Manifest.fetch!(AshRpc.Test.Domain) end
+  end
 end
