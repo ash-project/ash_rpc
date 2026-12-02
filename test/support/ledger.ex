@@ -28,6 +28,18 @@ defmodule AshRpc.Test.Ledger do
         items: [types: [number: [type: :integer], label: [type: :string]]]
       ]
 
+    # A typed map with a union field, for union-input error paths.
+    attribute :slot, :map,
+      public?: true,
+      constraints: [
+        fields: [
+          choice: [
+            type: :union,
+            constraints: [types: [number: [type: :integer], label: [type: :string]]]
+          ]
+        ]
+      ]
+
     # Filter values: a NewType with constraints, and an atom built from any
     # string on write.
     attribute :balance, AshRpc.Test.NonNegative, public?: true
@@ -42,11 +54,21 @@ defmodule AshRpc.Test.Ledger do
       argument :choice, :union,
         allow_nil?: false,
         constraints: [types: [number: [type: :integer], label: [type: :string]]]
+
+      argument :slot, :map,
+        constraints: [
+          fields: [
+            choice: [
+              type: :union,
+              constraints: [types: [number: [type: :integer], label: [type: :string]]]
+            ]
+          ]
+        ]
     end
   end
 
   actions do
-    defaults [:read, create: [:count, :labels, :entries, :balance, :code]]
+    defaults [:read, create: [:count, :labels, :entries, :slot, :balance, :code]]
 
     read :paged do
       pagination offset?: true, countable: true, required?: false

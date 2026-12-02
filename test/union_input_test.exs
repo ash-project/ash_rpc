@@ -124,6 +124,76 @@ defmodule AshRpc.UnionInputTest do
     end
   end
 
+  describe "invalid_union_input path" do
+    defp create_errors(input) do
+      assert %{"success" => false, "errors" => errors} =
+               AshRpc.run_action(@profile, %AshRpc.Context{}, %{
+                 "action" => "create_ledger",
+                 "input" => input,
+                 "fields" => ["id"]
+               })
+
+      Enum.map(errors, &Map.take(&1, ["type", "fields", "path"]))
+    end
+
+    defp union_error(path), do: %{"type" => "invalid_union_input", "fields" => [], "path" => path}
+
+    test "an action input is located by its input key" do
+      assert create_errors(%{"count" => 3}) == [union_error(["count"])]
+    end
+
+    test "a union inside an array or a typed map gets the full path" do
+      assert create_errors(%{"entries" => [%{"number" => 1}, %{"bogus" => 1}]}) ==
+               [union_error(["entries", 1])]
+
+      assert create_errors(%{"slot" => %{"choice" => %{"number" => 1, "label" => "x"}}}) ==
+               [union_error(["slot", "choice"])]
+    end
+
+    test "a miss next to a bad union yields both errors" do
+      assert create_errors(%{"bogus" => 1, "count" => 3, "slot" => %{"nope" => 1}}) == [
+               %{"type" => "unknown_input", "fields" => ["bogus"], "path" => []},
+               union_error(["count"]),
+               %{"type" => "unknown_input", "fields" => ["nope"], "path" => ["slot"]}
+             ]
+    end
+
+    test "a nested union in a calculation argument or a filter is located" do
+      bad_slot = %{"choice" => 3}
+
+      fields = [
+        "id",
+        %{"choiceLabel" => %{"args" => %{"choice" => %{"number" => 1}, "slot" => bad_slot}}}
+      ]
+
+      assert %{"success" => false, "errors" => [error]} =
+               run(%{"action" => "list_ledgers", "fields" => fields})
+
+      assert Map.take(error, ["type", "path"]) == %{
+               "type" => "invalid_union_input",
+               "path" => ["choiceLabel", "args", "slot", "choice"]
+             }
+
+      for {filter, path} <- [
+            {%{"slot" => %{"eq" => bad_slot}}, ["filter", "slot", "eq", "choice"]},
+            {%{
+               "choiceLabel" => %{
+                 "input" => %{"choice" => %{"number" => 1}, "slot" => bad_slot},
+                 "eq" => "1"
+               }
+             }, ["filter", "choiceLabel", "input", "slot", "choice"]}
+          ] do
+        assert %{"success" => false, "errors" => [error]} =
+                 run(%{"action" => "list_ledgers", "fields" => ["id"], "filter" => filter})
+
+        assert Map.take(error, ["type", "path"]) == %{
+                 "type" => "invalid_union_input",
+                 "path" => path
+               }
+      end
+    end
+  end
+
   describe "invalid_union_input" do
     test "a bare value is not_a_map" do
       assert %{"success" => false, "errors" => [error]} = create_ledger(3)

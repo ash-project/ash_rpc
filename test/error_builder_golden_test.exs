@@ -207,7 +207,7 @@ defmodule AshRpc.ErrorBuilderGoldenTest do
           },
           "fields" => [],
           "message" => "Union input must be a map with exactly one member key",
-          "path" => ["fullName", "args", "probe"],
+          "path" => ["fullName", "args", "probe", "inner"],
           "shortMessage" => "Invalid union input",
           "type" => "invalid_union_input",
           "vars" => %{}
@@ -950,7 +950,7 @@ defmodule AshRpc.ErrorBuilderGoldenTest do
           },
           "fields" => [],
           "message" => "Union input map does not contain any valid member key",
-          "path" => [],
+          "path" => ["blocks", 0],
           "shortMessage" => "Invalid union input",
           "type" => "invalid_union_input",
           "vars" => %{"expectedMembers" => "text, number"}
@@ -1259,7 +1259,7 @@ defmodule AshRpc.ErrorBuilderGoldenTest do
           },
           "fields" => [],
           "message" => "Union input must be a map with exactly one member key",
-          "path" => [],
+          "path" => ["content"],
           "shortMessage" => "Invalid union input",
           "type" => "invalid_union_input",
           "vars" => %{}

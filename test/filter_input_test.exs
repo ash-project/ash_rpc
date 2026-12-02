@@ -187,7 +187,7 @@ defmodule AshRpc.FilterInputTest do
       assert {%{content: %{}},
               [
                 %AshRpc.FilterInput.InvalidValue{
-                  reason: {:invalid_union_input, :no_member_key, _},
+                  reason: {:invalid_union_input, :no_member_key, _, []},
                   path: [:filter, "content", "eq"]
                 }
               ]} =

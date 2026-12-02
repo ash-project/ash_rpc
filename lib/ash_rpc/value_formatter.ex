@@ -7,15 +7,30 @@ defmodule AshRpc.ValueFormatter do
   Unified value formatting for RPC input/output.
 
   Traverses composite values recursively, applying field name mappings
-  and type-aware formatting at each level. All type dispatch uses
-  `%Ash.Info.Manifest.Type{}` exclusively — no raw Ash type atoms or
-  `{:array, _}` tuples.
+  and type-aware formatting at each level. Dispatch is on
+  `%Ash.Info.Manifest.Type{}`: a raw Ash type (an atom or `{:array, type}`,
+  with `constraints`) is first resolved to one, and manifest fields and
+  relationships use their type. Each type describes itself, so a nested value
+  is formatted with its own type and never needs its parent resource.
 
-  ## Key Design Principle
+  ## Output
 
-  The "parent resource" is never needed because each type is self-describing.
-  When we recurse into a nested value, we pass the sub-field's
-  `%Ash.Info.Manifest.Type{}` which contains all type information needed.
+    * Untyped data (`AshRpc.Introspection.untyped_data_type?/2`: an
+      unconstrained `:map`, `Ash.Type.Term`, or an array of either) is
+      returned exactly as produced.
+    * Typed maps, structs, keywords and tuples emit only their declared
+      fields, each under its decorated client name. A container that
+      decoration never reached is named from the runtime's type lookup or the
+      mapping source (`c:AshRpc.MappingSource.type_field_names/1`), then by
+      the output formatter. Undeclared keys are dropped, and structs are read
+      with `Map.from_struct/1`.
+    * A value that result extraction never touched is shaped like extracted
+      output. `DateTime`, `Date`, `Time`, `NaiveDateTime`, `Duration`,
+      `Decimal` and `Ash.CiString` values at a typed scalar position get their
+      wire form. A resource struct keeps only the fields and relationships its
+      module has in the manifest: unloaded and forbidden values become `nil`,
+      and a resource the manifest doesn't carry becomes `%{}`. A raw
+      `%Ash.Union{}` becomes `%{member => value}`.
   """
 
   alias Ash.Info.Manifest
@@ -23,6 +38,7 @@ defmodule AshRpc.ValueFormatter do
   alias AshRpc.{ClientNames, ClientPath, FieldFormatter, Introspection}
   alias AshRpc.Manifest.Custom
 
+  @typedoc "`:input` (client to internal) or `:output` (internal to client)."
   @type direction :: :input | :output
 
   @doc """
@@ -34,9 +50,19 @@ defmodule AshRpc.ValueFormatter do
     a raw Ash type, or nil
   - `constraints` - Constraints for raw Ash types (ignored for manifest structs)
   - `direction` - `:input` (client→internal) or `:output` (internal→client)
-  - `runtime` - The `AshRpc.Runtime` carrying the output formatter and lookups.
-    `:output` names with the output formatter; `:input` resolves names with
-    `AshRpc.ClientNames`.
+  - `runtime` - The `AshRpc.Runtime` carrying the lookups and the output
+    formatter.
+
+  `:output` names fields by their decorated client names (overrides
+  included), falling back to the output formatter only where decoration
+  carries no name. `:input` resolves string keys by exact lookup
+  (`AshRpc.ClientNames`) and takes atom keys as internal names.
+
+  On `:input`, key misses and malformed union values are thrown as
+  `{:unknown_nested_input, reasons}`, with the `t:input_error/0` reasons in
+  input order; a bad union directly at `value` throws
+  `{:unknown_nested_input, [reason]}`. Use `format_input/3` to get them back
+  as `{:error, reasons}` instead.
   """
   @spec format(
           term(),
@@ -53,12 +79,35 @@ defmodule AshRpc.ValueFormatter do
   def format(value, type, constraints, direction, rt) when direction in [:input, :output],
     do: do_format(value, type, constraints, rt.output_formatter, direction, rt)
 
-  @typedoc "Why `format_input/3` rejected a value."
+  @typedoc """
+  Why `format_input/3` rejected a value. Each reason ends with its
+  `t:input_path/0`.
+
+    * `{:unknown_input, key, path}`: `key` (as sent) is not a client name of
+      its node.
+    * `{:invalid_union_input, :not_a_map, path}`: a union value that is not a
+      map.
+    * `{:invalid_union_input, :no_member_key, member_names, path}`: no key
+      names a member.
+    * `{:invalid_union_input, :multiple_member_keys, found, member_names, path}`:
+      more than one key does.
+
+  `member_names` and `found` are the members' names formatted with the
+  output formatter.
+  """
   @type input_error ::
-          {:unknown_input, String.t(), [String.t() | non_neg_integer()]}
-          | {:invalid_union_input, term()}
-          | {:invalid_union_input, term(), term()}
-          | {:invalid_union_input, term(), term(), term()}
+          {:unknown_input, String.t(), input_path()}
+          | {:invalid_union_input, :not_a_map, input_path()}
+          | {:invalid_union_input, :no_member_key, [String.t()], input_path()}
+          | {:invalid_union_input, :multiple_member_keys, [String.t()], [String.t()],
+             input_path()}
+
+  @typedoc """
+  Where in a formatted value an `t:input_error/0` is, relative to the value:
+  `[]` for a key directly in it, or for the value itself, with keys as sent
+  and array indexes as integers.
+  """
+  @type input_path :: [String.t() | atom() | non_neg_integer()]
 
   @doc """
   Formats one typed value as client input, with the rules RPC applies to an
@@ -67,9 +116,10 @@ defmodule AshRpc.ValueFormatter do
   unconstrained maps, keep their keys as sent.
 
   Returns `{:ok, formatted}` or `{:error, reasons}`. The reasons are every
-  `{:unknown_input, key, path}` miss in input order (`path` is relative to
-  `value`: `[]` for a key directly in it), or the `:invalid_union_input`
-  reason of a malformed union value. Never throws.
+  `{:unknown_input, key, path}` miss and `:invalid_union_input` reason of a
+  malformed union value, in input order. Each ends with its `path`, relative
+  to `value` (`[]` for a key directly in it, or for `value` itself). Never
+  throws.
   """
   @spec format_input(term(), Type.t(), AshRpc.Runtime.t()) ::
           {:ok, term()} | {:error, [input_error()]}
@@ -78,21 +128,19 @@ defmodule AshRpc.ValueFormatter do
   catch
     :throw, {:unknown_nested_input, reasons} ->
       {:error, reasons}
-
-    :throw, reason when is_tuple(reason) and elem(reason, 0) == :invalid_union_input ->
-      {:error, [reason]}
   end
 
-  @doc """
-  Formats a calculation's argument map as client input: each key resolves
-  with `AshRpc.ClientNames.calc_arg/4` and each value goes through
-  `format_input/3` with its argument's manifest type.
-
-  Returns `{args, errors}`. A key that is not a client name is kept as sent
-  (as `ClientNames.calc_args/4` does), for the caller to reject. `errors` are
-  `{key_as_sent, reason}` pairs for the values `format_input/3` rejected; their
-  arguments keep the value as sent. A non-map `args` is returned unchanged.
-  """
+  @doc false
+  # Formats a calculation's argument map as client input: each key resolves
+  # with `AshRpc.ClientNames.calc_arg/4` and each value goes through
+  # `format_input/3` with its argument's manifest type. `AshRpc.FilterInput`
+  # uses it for a calculation's `input`.
+  #
+  # Returns `{args, errors}`. A key that is not a client name is kept as sent
+  # (as `AshRpc.ClientNames.calc_args/4` does), for the caller to reject.
+  # `errors` are `{key_as_sent, reason}` pairs for the values `format_input/3`
+  # rejected; their arguments keep the value as sent. A non-map `args` is
+  # returned unchanged.
   @spec format_calculation_args(AshRpc.Runtime.t(), module(), Manifest.Field.t(), term()) ::
           {term(), [{term(), input_error()}]}
   def format_calculation_args(rt, resource, %Manifest.Field{} = calc, args)
@@ -366,9 +414,9 @@ defmodule AshRpc.ValueFormatter do
   # ---------------------------------------------------------------------------
   #
   # Every map level resolves all of its keys and formats every value, then
-  # throws `{:unknown_nested_input, reasons}` for all misses at or below it,
-  # each `{:unknown_input, key, path}` with the path relative to the value.
-  # Each parent prepends its own key (or array index). A node without
+  # throws `{:unknown_nested_input, reasons}` for all misses and malformed
+  # unions at or below it, each reason ending with its path relative to the
+  # value. Each parent prepends its own key (or array index). A node without
   # decorated names keeps its keys as sent and leaves them to Ash.
 
   defp input_key({:ok, field}, _key, _strict?), do: {:ok, field}
@@ -414,17 +462,20 @@ defmodule AshRpc.ValueFormatter do
 
   @doc false
   # Runs `fun` for the input value under `segment`. Its nested input misses
-  # come back as `{:misses, reasons}` with `segment` prepended to each path.
+  # and malformed unions come back as `{:misses, reasons}` with `segment`
+  # prepended to each reason's path (its last element).
   @spec collect_input(String.t() | atom() | non_neg_integer(), (-> term())) ::
-          {:ok, term()} | {:misses, list()}
+          {:ok, term()} | {:misses, [input_error()]}
   def collect_input(segment, fun) do
     {:ok, fun.()}
   catch
     :throw, {:unknown_nested_input, reasons} ->
-      {:misses,
-       Enum.map(reasons, fn {:unknown_input, key, path} ->
-         {:unknown_input, key, [segment | path]}
-       end)}
+      {:misses, Enum.map(reasons, &prepend_path(&1, segment))}
+  end
+
+  defp prepend_path(reason, segment) do
+    last = tuple_size(reason) - 1
+    put_elem(reason, last, [segment | elem(reason, last)])
   end
 
   # ---------------------------------------------------------------------------
@@ -585,8 +636,8 @@ defmodule AshRpc.ValueFormatter do
 
         maybe_inject_tag(formatted, member)
 
-      {:error, error} ->
-        throw(error)
+      {:error, reason} ->
+        throw({:unknown_nested_input, [reason]})
     end
   end
 
@@ -625,7 +676,7 @@ defmodule AshRpc.ValueFormatter do
   end
 
   defp identify_union_member_spec(_value, _members, _type_info, _rt),
-    do: {:error, {:invalid_union_input, :not_a_map}}
+    do: {:error, {:invalid_union_input, :not_a_map, []}}
 
   defp identify_tagged_union_member_spec(map, members, rt) do
     case Enum.find(members, fn member ->
@@ -656,7 +707,7 @@ defmodule AshRpc.ValueFormatter do
 
     case matching_members do
       [] ->
-        {:error, {:invalid_union_input, :no_member_key, member_names}}
+        {:error, {:invalid_union_input, :no_member_key, member_names, []}}
 
       [single_member] ->
         {:ok, single_member}
@@ -668,7 +719,7 @@ defmodule AshRpc.ValueFormatter do
             &FieldFormatter.format_field_name(to_string(&1.name), rt.output_formatter)
           )
 
-        {:error, {:invalid_union_input, :multiple_member_keys, found_keys, member_names}}
+        {:error, {:invalid_union_input, :multiple_member_keys, found_keys, member_names, []}}
     end
   end
 

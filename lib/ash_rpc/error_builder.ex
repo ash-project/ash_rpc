@@ -4,23 +4,52 @@
 
 defmodule AshRpc.ErrorBuilder do
   @moduledoc """
-  Comprehensive error handling and message generation for the RPC pipeline.
+  The error types the pipeline returns.
 
-  Provides clear, actionable error messages for all failure modes with
-  detailed context for debugging and client consumption.
+  A request stage that fails returns `{:error, reason}`, and this module turns
+  the reason into the error map the client gets in `errors`. Exceptions and
+  Ash errors are not pipeline reasons: the `AshRpc.Error` protocol builds
+  their maps (see the end of this page). `AshRpc.error_response/3` is the
+  public way to build the failure response for a reason.
+
+  ## Error handlers
+
+  Errors built from a pipeline reason skip the error handlers: neither a
+  resource's `handle_rpc_error/2` nor the profile's
+  `c:AshRpc.Profile.error_handler/1` sees them, so don't rely on a handler to
+  redact them. That includes `filter_not_supported`, `sort_not_supported` and
+  `invalid_query_opts`. The errors ash_rpc finds inside a `filter` or `sort`
+  value (top level or in a relationship's query options) do reach the
+  handlers, because ash_rpc adds them to the Ash query as Ash errors:
+  `invalid_filter`, `invalid_filter_value`, and the `unknown_input`,
+  `invalid_union_input`, `invalid_calculation_args` and
+  `invalid_calculation_argument` errors whose `path` runs through a filter.
+  So do exceptions and Ash errors. See `AshRpc.ErrorHandler`.
 
   ## Error types
 
   Each pipeline reason becomes an error map whose `type` is one of the
   following. Types marked *(hint)* can be caused by a client built against an
-  older manifest, and carry the profile's `stale_client_hint/0` in
-  `details.hint`. The others are request shapes a conforming client never sends.
+  older manifest, and carry the profile's
+  `c:AshRpc.Profile.stale_client_hint/0` in `details.hint` (left out when it
+  returns `nil`). The others are request shapes a conforming client never
+  sends, or, for `invalid_union_return` and `internal_error`, server-side
+  failures.
+
+  Every map has `type`, `message`, `short_message`, `vars`, `path` and
+  `fields`, and all but `invalid_calculation_argument` and `internal_error`
+  have `details` (possibly empty); `internal_error` adds `error_id`. On the
+  wire, keys and request param names take the output formatter; they are
+  shown below as `:camel_case` gives them (`shortMessage`, `getBy`,
+  `details.allowedFields`).
 
   Action and parameters:
 
   - `action_not_found` *(hint)*: the `action` param names no entrypoint.
-  - `missing_required_parameter` *(hint)*: the `action` or `fields` param is
-    missing or empty.
+  - `missing_required_parameter` *(hint)*: the `action` param is missing or
+    `""`, or `fields` is missing where `AshRpc.run_action/4` needs it (a read,
+    or a generic action whose return takes field selection). An empty
+    `fields` list is `empty_fields_array`.
   - `invalid_action_type`: `action` is not a string.
   - `invalid_tenant_type`: `tenant` is not a string, an integer or an atom.
     The message asks for a string or an integer: atoms come only from
@@ -38,7 +67,7 @@ defmodule AshRpc.ErrorBuilder do
 
   - `invalid_fields_type`: `fields` is not a list (on any action that is
     sent it).
-  - `empty_fields_array`: `fields` is an empty list.
+  - `empty_fields_array`: `fields` is an empty list where it is required.
   - `unknown_field` *(hint)*: the field is not a public field of the resource
     or typed value, the relationship's destination is not exposed, or a
     `fields` entry is neither a name nor a `{name: spec}` map.
@@ -46,17 +75,19 @@ defmodule AshRpc.ErrorBuilder do
     constraints.
   - `unknown_union_field` *(hint)*: the name is not a member of the union.
   - `requires_field_selection` *(hint)*: a relationship, embedded resource,
-    union or typed value was requested without a nested field list, or with an
-    empty one.
+    union, union member, typed value or calculation with a complex return was
+    requested without a nested field list, or with an empty one.
   - `invalid_field_selection` *(hint)*: a nested field list was given for an
-    aggregate or calculation with a primitive type, or for an action whose
-    return type is primitive. Also, without the hint: a calculation selected in
-    a value that isn't loaded through (an aggregate's, or a field's of a
-    typed map or struct).
+    aggregate with a primitive type, as the `fields` (next to `args`) of a
+    calculation with a primitive type, or for an action whose return type is
+    primitive. Also, without the hint: a calculation selected in a value that
+    isn't loaded through (an aggregate's, or a field's of a typed map or
+    struct).
   - `field_does_not_support_nesting` *(hint)*: a nested specification was
-    given for a primitive attribute or calculation.
-  - `unsupported_field_combination` *(hint)*: a relationship's nested
-    specification is not a list.
+    given directly for a primitive attribute or calculation.
+  - `unsupported_field_combination` *(hint)*: a nested specification is not a
+    list, for a relationship, an embedded resource or other complex attribute,
+    calculation or aggregate, or a union member.
   - `duplicate_field`: the same field is requested more than once at one level.
   - `invalid_field_format` *(hint)*: `args` were given inside a typed value,
     tuple or union member, or a calculation that requires arguments was
@@ -78,7 +109,11 @@ defmodule AshRpc.ErrorBuilder do
   Union input:
 
   - `invalid_union_input`: a union input is not a map *(hint)*, contains no
-    member key *(hint)*, or contains more than one member key.
+    member key *(hint)*, or contains more than one member key. `path` locates
+    the union value: the input keys as sent and array indexes, down to it.
+
+  Input errors are collected: a request's unknown keys and malformed union
+  values each get an error, and come back together.
 
   Load restrictions:
 
@@ -123,6 +158,7 @@ defmodule AshRpc.ErrorBuilder do
   - `missing_identity` *(hint)*: an action that requires an `identity` got
     none.
   - `invalid_identity`: the `identity` keys match no configured identity
+    *(hint)*, a scalar `identity` was sent for a composite primary key
     *(hint)*, a primary key was sent where the action has no primary-key
     identity, or an identity value is not a scalar.
   - `missing_required_input` *(hint)*: required `getBy` fields are missing.
@@ -143,33 +179,48 @@ defmodule AshRpc.ErrorBuilder do
 
   - `internal_error`: a non-map reason no clause recognises. The client gets
     only a generic message and `errorId`; the term is logged server-side under
-    that id, never sent. A map or struct goes through
-    `AshRpc.Errors.to_errors/6` like an exception.
+    that id, never sent.
 
-  Exceptions and Ash errors are not pipeline reasons. They go through
-  `AshRpc.Errors.to_errors/6`, and their `type` comes from the `AshRpc.Error`
-  protocol impl (or is the underscored exception name).
+  A list reason (e.g. a bulk result's errors) is built entry by entry, and a
+  Reactor `RunStepError` from the error it wraps. A map or struct is handled
+  like an exception; one that is not an exception becomes `unknown_error`,
+  without its content.
+
+  Exceptions and Ash errors are not pipeline reasons. Their `type` comes from
+  their `AshRpc.Error` impl. An Ash error without one is `internal_error`; an
+  exception that is not an Ash error is wrapped as
+  `Ash.Error.Unknown.UnknownError` and is `unknown_error`. When the
+  profile's `c:AshRpc.Profile.show_raised_errors?/1` is true for the domain,
+  every exception skips its impl instead and its own message is shown. An
+  Ash error's `type` is then its underscored module name (`no_such_input`,
+  not `unknown_input`); an exception that isn't an Ash error stays
+  `unknown_error`, since it is wrapped first. The errors found inside
+  a `filter` value keep their types.
   """
 
   alias AshRpc.{ClientPath, Errors, FieldFormatter}
 
-  @doc """
-  Builds a detailed error response from various error types.
-
-  Converts internal error tuples into structured error responses
-  with clear messages and debugging context.
-
-  For Ash framework errors, uses the new Error protocol for standardized extraction.
-
-  Returns either a single error map or a list of error maps (for Ash errors with multiple sub-errors).
-
-  `scope` is `nil` or `%{domain:, resource:, action:, context:}`; Ash errors are
-  routed through `AshRpc.Errors.to_errors/6` with it, so the profile's domain
-  error handling applies to execution errors too. An optional `selection:` key
-  is where field-selection paths start (the entrypoint's resource, or a generic
-  action's return type); their `path` and dotted field name then take the
-  decorated client names on the way. Without it atoms use the formatter.
-  """
+  @doc false
+  # Builds the error maps for a pipeline error `reason`.
+  #
+  # A tuple or atom reason gives one error map (see "Error types"), and so
+  # does a term no clause recognises (`internal_error`). A list gives the maps
+  # of its entries. An exception, an Ash error or another map goes through
+  # `AshRpc.Errors.to_errors/6` and always gives a list (empty when a handler
+  # drops every error).
+  #
+  # The maps are atom-keyed and not yet client-formatted (`short_message`,
+  # `error_id`). `AshRpc.Pipeline.error_response/3`, behind
+  # `AshRpc.error_response/3` and every `run_action/4` failure, wraps them in
+  # the client-formatted `%{"success" => false, "errors" => [...]}` response.
+  #
+  # `scope` is `nil` or `%{domain:, resource:, action:, context:}`; Ash errors
+  # are routed through `AshRpc.Errors.to_errors/6` with it, so the profile's
+  # domain error handling applies to execution errors too. An optional
+  # `selection:` key is where field-selection paths start (the entrypoint's
+  # resource, or a generic action's return type); their `path` and dotted
+  # field name then take the decorated client names on the way. Without it
+  # atoms use the formatter.
   @spec build_error_response(AshRpc.Runtime.t(), term(), map() | nil) :: map() | list(map())
   def build_error_response(runtime, error, scope \\ nil) do
     error |> build(context(runtime, scope)) |> drop_nil_hint()
@@ -178,14 +229,19 @@ defmodule AshRpc.ErrorBuilder do
   @doc false
   # The error a `AshRpc.ValueFormatter.format_input/3` reason gets, moved under
   # `prefix` (atoms take the formatter, strings and indexes are kept as sent).
-  # An unknown key's own path within the value is appended to the prefix.
+  # An unknown key's or malformed union's own path within the value (the
+  # reason's last element) is appended to the prefix.
   @spec input_error_at(AshRpc.Runtime.t(), term(), list()) :: map()
   def input_error_at(runtime, reason, prefix) do
     reason |> build_at(prefix, context(runtime, nil)) |> drop_nil_hint()
   end
 
-  defp build_at({:unknown_input, key, rel_path}, prefix, ctx),
-    do: build({:unknown_input, key, prefix ++ rel_path}, ctx)
+  defp build_at(reason, prefix, ctx)
+       when is_tuple(reason) and tuple_size(reason) >= 3 and
+              elem(reason, 0) in [:unknown_input, :invalid_union_input] do
+    last = tuple_size(reason) - 1
+    reason |> put_elem(last, prefix ++ elem(reason, last)) |> build(ctx)
+  end
 
   defp build_at(reason, prefix, ctx),
     do: reason |> build(ctx) |> Map.put(:path, Enum.map(prefix, &path_segment(&1, ctx.formatter)))
@@ -531,22 +587,25 @@ defmodule AshRpc.ErrorBuilder do
 
   # === UNION INPUT VALIDATION ERRORS ===
 
-  defp build({:invalid_union_input, :not_a_map}, ctx) do
+  # `path` locates the union value: the input keys as sent and array indexes.
+  defp build({:invalid_union_input, :not_a_map, path}, ctx) do
     drift(
       ctx,
       "invalid_union_input",
       "Union input must be a map with exactly one member key",
       "Invalid union input",
+      path: input_path(path, ctx),
       details: %{suggestion: "Provide union input in the format: {\"member_name\": value}"}
     )
   end
 
-  defp build({:invalid_union_input, :no_member_key, member_names}, ctx) do
+  defp build({:invalid_union_input, :no_member_key, member_names, path}, ctx) do
     drift(
       ctx,
       "invalid_union_input",
       "Union input map does not contain any valid member key",
       "Invalid union input",
+      path: input_path(path, ctx),
       vars: %{expected_members: Enum.join(member_names, ", ")},
       details: %{
         expected_members: member_names,
@@ -555,11 +614,12 @@ defmodule AshRpc.ErrorBuilder do
     )
   end
 
-  defp build({:invalid_union_input, :multiple_member_keys, found_keys, member_names}, _ctx) do
+  defp build({:invalid_union_input, :multiple_member_keys, found_keys, member_names, path}, ctx) do
     malformed(
       "invalid_union_input",
       "Union input map contains multiple member keys: %{found_keys}",
       "Invalid union input",
+      path: input_path(path, ctx),
       vars: %{
         found_keys: Enum.join(found_keys, ", "),
         expected_members: Enum.join(member_names, ", ")
@@ -735,7 +795,7 @@ defmodule AshRpc.ErrorBuilder do
     drift(ctx, "unknown_input", "Unknown input %{field}", "Unknown input",
       vars: %{field: key},
       fields: [key],
-      path: Enum.map(path, &path_segment(&1, ctx.formatter))
+      path: input_path(path, ctx)
     )
   end
 
@@ -1249,6 +1309,10 @@ defmodule AshRpc.ErrorBuilder do
   # an atom is an internal name and is formatted.
   defp client_name(name, _formatter) when is_binary(name), do: name
   defp client_name(name, formatter), do: FieldFormatter.format_field_name(name, formatter)
+
+  # An input path: keys as sent and array indexes; atoms (internal names
+  # from server-side callers and filter prefixes) take the formatter.
+  defp input_path(path, ctx), do: Enum.map(path, &path_segment(&1, ctx.formatter))
 
   defp path_segment(index, _formatter) when is_integer(index), do: index
   defp path_segment(name, formatter), do: client_name(name, formatter)

@@ -211,9 +211,9 @@ defmodule AshRpc.ValueFormatterTest do
 
     test "a malformed union value is an error, not a throw", %{rt: rt, widget: widget} do
       assert ValueFormatter.format_input(%{"attachments" => ["not a map"]}, widget, rt) ==
-               {:error, [{:invalid_union_input, :not_a_map}]}
+               {:error, [{:invalid_union_input, :not_a_map, ["attachments", 0]}]}
 
-      assert {:error, [{:invalid_union_input, :multiple_member_keys, _, _}]} =
+      assert {:error, [{:invalid_union_input, :multiple_member_keys, _, _, ["attachments", 0]}]} =
                ValueFormatter.format_input(
                  %{"attachments" => [%{"file" => %{}, "image" => %{}}]},
                  widget,
