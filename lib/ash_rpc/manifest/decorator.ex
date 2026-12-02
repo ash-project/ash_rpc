@@ -9,11 +9,13 @@ defmodule AshRpc.Manifest.Decorator do
 
     * manifest — mapping source, output formatter, vocabulary, wire
       `entrypoints`, `lookups`
-    * exposed resources (domain and embedded) — client names, argument
-      overrides, bulk-authorization strategy; many-cardinality relationships
-      to exposed destinations get pagination capabilities
-    * embedded resources the mapping source does not expose — formatter-only
-      client names (the mapping source is not asked for overrides), marked
+    * exposed resources (domain and embedded) — client names (calculation
+      arguments included), argument overrides, bulk-authorization strategy.
+      Many-cardinality relationships to exposed destinations get `pagination`
+      and `read_action`
+    * embedded resources the mapping source does not expose — the same
+      resource-level payload without the mapping source's overrides
+      (formatter-only client names; the source is not asked), marked
       `exposed: false`. Unexposed domain resources stay undecorated, unless an
       entrypoint takes them as a struct input; those get formatter-only names
       and `exposed: false` too
@@ -25,12 +27,20 @@ defmodule AshRpc.Manifest.Decorator do
     * every entrypoint action — expected input keys, input field types,
       return classification
 
-  Pure: manifest in, manifest out. Raises `AshRpc.Manifest.NameCollisionError`
-  on client-name collisions, `AshRpc.Manifest.UntypedStructError` when a wire
-  entrypoint can reach a struct type with no field types or a map-like custom
-  type without declared fields (`AshRpc.Introspection.find_untyped_struct/2`;
-  `check_untyped_structs!/4` runs that check for one entrypoint), and
-  `ArgumentError` when a formatter misbehaves.
+  Pure: manifest in, manifest out. Raises:
+
+    * `AshRpc.Manifest.NameCollisionError` on client-name collisions.
+    * `AshRpc.Manifest.UntypedStructError` when a wire entrypoint can reach a
+      struct type with no field types or a map-like custom type without
+      declared fields (`AshRpc.Introspection.find_untyped_struct/2`;
+      `check_untyped_structs!/4` runs that check for one entrypoint).
+    * `ArgumentError` when:
+      * a formatter returns something other than a string, or raises;
+      * two wire entrypoints share a name;
+      * a wire entrypoint's `load_restrictions` is not `:none`,
+        `{:allow, tree}` or `{:deny, tree}` (see `AshRpc.Entrypoint`);
+      * the `custom_type_fields:` option is not a 1-arity function;
+      * a custom type declaration is invalid (see `decorate/3`).
   """
 
   alias Ash.Info.Manifest
@@ -64,32 +74,44 @@ defmodule AshRpc.Manifest.Decorator do
 
   Options:
 
-    * `:output_formatter` — replaces `mapping_source.output_formatter/0`.
-    * `:custom_type_fields` — a `(module() -> [AshRpc.MappingSource.field_spec()] | nil)`
-      function that replaces the mapping source's optional
-      `custom_type_fields/1` callback, for extensions whose declarations need
-      state.
+    * `:output_formatter` — replaces
+      `c:AshRpc.MappingSource.output_formatter/0`.
+    * `:custom_type_fields` — a 1-arity function of the type's module,
+      returning a list of `t:AshRpc.MappingSource.field_spec/0` or `nil`. It
+      replaces the mapping source's optional
+      `c:AshRpc.MappingSource.custom_type_fields/1`, for extensions whose
+      declarations need state. Any other value raises `ArgumentError`.
     * `:extra_types` — `%Ash.Info.Manifest.Type{}` trees used only outside the
       manifest (default `[]`). Custom types in them are declared like the
       manifest's own, so their definitions land in `manifest.types`.
     * `:custom_type_fields_hint` — extra text for the
       `AshRpc.Manifest.UntypedStructError` about an undeclared map-like custom
-      type: a `t:AshRpc.Manifest.UntypedStructError.hint/0` (a string, or a
-      `(module() -> String.t() | nil)` function of the type's module). It
-      replaces the mapping source's optional `custom_type_fields_hint/1`
-      callback, and is passed to `check_untyped_structs!/4` as `hint:`.
+      type, a `t:AshRpc.Manifest.UntypedStructError.hint/0`. It replaces the
+      mapping source's optional
+      `c:AshRpc.MappingSource.custom_type_fields_hint/1`, and is passed to
+      `check_untyped_structs!/4` as `hint:`.
+
+  Other options are ignored.
 
   Each custom `use Ash.Type` module (a `kind: :unknown` node) with declared
   fields becomes a named `kind: :map` definition in `manifest.types`, marked
   `custom.ash_rpc.custom_type: true` (`AshRpc.Manifest.Custom.custom_type?/1`),
   and each use becomes a `:type_ref` to it, keeping the use's constraints and
-  `allow_nil?`. Fields are per module: `composite_types/1`-derived fields use
-  the module's default constraints, whatever the use gives. A `manifest.types`
-  entry `kind: :unknown` for a declared module (a NewType over a custom type)
-  is replaced in place. Named types inside declared fields that the manifest
-  lacks are added; resources inside them must already be in the manifest
-  (`ArgumentError` otherwise). An empty or malformed field list, or one that
-  declares a field twice, raises `ArgumentError` naming the module.
+  `allow_nil?`. Fields are per module: the callback (or option) gets only the
+  module, so a use's constraints can't change them (fields derived from
+  `c:Ash.Type.composite_types/1` must use the module's default constraints).
+  The definition carries those defaults (`Ash.Type.init(module, [])`).
+
+  A `manifest.types` entry `kind: :unknown` for a declared module (a NewType
+  over a custom type) is replaced in place. Named types inside declared
+  fields that the manifest lacks are added. Raises `ArgumentError`, naming
+  the module, for:
+
+    * an empty or malformed field list, a field declared twice, or a
+      non-string `client_name:`;
+    * a resource inside declared fields that isn't in the manifest;
+    * a declared module that already has a `manifest.types` entry of
+      another kind.
   """
   @spec decorate(Manifest.t(), module(), keyword()) :: Manifest.t()
   def decorate(%Manifest{} = manifest, mapping_source, opts \\ []) when is_atom(mapping_source) do
@@ -360,14 +382,17 @@ defmodule AshRpc.Manifest.Decorator do
   get `client_member_names`. Resource and named-reference nodes are left
   alone; their names live on the resource or the named type.
 
-  A custom type with declared fields (`opts[:custom_type_fields]`, else the
-  mapping source's optional `custom_type_fields/1`) becomes a `:type_ref` to
-  its definition. The caller must have put that definition in the manifest
+  A custom type with declared fields becomes a `:type_ref` to its
+  definition. The caller must have put that definition in the manifest
   (`decorate/3`'s `:extra_types`).
 
-  Decoration calls this for every type in the manifest. Extensions call it
-  for types that never pass through the manifest, so `AshRpc.ClientNames`
-  can resolve their input keys.
+  Options: `:custom_type_fields`, as for `decorate/3` (else
+  `c:AshRpc.MappingSource.custom_type_fields/1`). Unlike `decorate/3`, the
+  function's answers aren't cached: it runs at every custom type node.
+
+  Decoration applies the same decoration to every type in the manifest.
+  Extensions call this for types that never pass through the manifest, so
+  `AshRpc.ClientNames` can resolve their input keys.
   """
   @spec decorate_type(Manifest.Type.t(), AshRpc.MappingSource.formatter(), module(), keyword()) ::
           Manifest.Type.t()
@@ -403,6 +428,10 @@ defmodule AshRpc.Manifest.Decorator do
     case Keyword.fetch(opts, :custom_type_fields) do
       {:ok, fun} when is_function(fun, 1) ->
         fun
+
+      {:ok, other} ->
+        raise ArgumentError,
+              "custom_type_fields: must be a 1-arity function, got: #{inspect(other)}"
 
       :error ->
         if Code.ensure_loaded?(source) and function_exported?(source, :custom_type_fields, 1),
@@ -607,11 +636,38 @@ defmodule AshRpc.Manifest.Decorator do
                   "duplicate wire entrypoint name #{inspect(name)} from #{inspect(source)}"
           end
 
+          check_load_restrictions!(e)
           check_untyped_structs!(entrypoint, e, lookups, hint: hint)
           Map.put(acc, name, put_client_metadata_names(e, entrypoint, formatter, lookups))
       end
     end)
   end
+
+  # `AshRpc.LoadRestrictions.normalize/1` reads anything else as `:none` (or
+  # drops the entry), so a typo would lift every restriction.
+  defp check_load_restrictions!(%AshRpc.Entrypoint{load_restrictions: restrictions} = e) do
+    unless valid_load_restrictions?(restrictions) do
+      raise ArgumentError,
+            "invalid load_restrictions on wire entrypoint #{inspect(e.name)}: " <>
+              "#{inspect(restrictions)}; expected :none, {:allow, tree} or {:deny, tree}, " <>
+              "where a tree is an atom, or a list of atoms and {atom, list} pairs"
+    end
+  end
+
+  defp valid_load_restrictions?(:none), do: true
+  defp valid_load_restrictions?({tag, tree}) when tag in [:allow, :deny], do: load_tree?(tree)
+  defp valid_load_restrictions?(_other), do: false
+
+  defp load_tree?(field) when is_atom(field), do: not is_nil(field)
+  defp load_tree?(entries) when is_list(entries), do: Enum.all?(entries, &load_entry?/1)
+  defp load_tree?(_other), do: false
+
+  defp load_entry?(field) when is_atom(field), do: not is_nil(field)
+
+  defp load_entry?({field, nested}) when is_atom(field) and is_list(nested),
+    do: load_entry?(field) and load_tree?(nested)
+
+  defp load_entry?(_other), do: false
 
   @doc """
   Raises `AshRpc.Manifest.UntypedStructError` on the first untyped struct
@@ -628,13 +684,16 @@ defmodule AshRpc.Manifest.Decorator do
   The error names `wire.name`.
 
   `lookups` holds `:resource_lookup` and `:type_lookup` from a decorated
-  manifest (`AshRpc.Manifest.resource_lookup/1`, `type_lookup/1`).
+  manifest (`AshRpc.Manifest.resource_lookup/1`,
+  `AshRpc.Manifest.type_lookup/1`). Pass the `%Ash.Info.Manifest.Entrypoint{}`
+  from the decorated manifest's `entrypoints` too: in an undecorated one,
+  declared custom types haven't become `:type_ref`s yet and are reported as
+  undeclared.
 
   Options: `hint:`, extra text for an undeclared map-like custom type, a
-  `t:AshRpc.Manifest.UntypedStructError.hint/0` (a string, or a
-  `(module() -> String.t() | nil)` function of the type's module; `nil` adds
-  nothing). `decorate/3` passes its `custom_type_fields_hint:` option, else
-  the mapping source's `custom_type_fields_hint/1` when it has one.
+  `t:AshRpc.Manifest.UntypedStructError.hint/0`. `decorate/3` passes its
+  `custom_type_fields_hint:` option, else the mapping source's
+  `c:AshRpc.MappingSource.custom_type_fields_hint/1` when it has one.
   """
   @spec check_untyped_structs!(
           Manifest.Entrypoint.t(),

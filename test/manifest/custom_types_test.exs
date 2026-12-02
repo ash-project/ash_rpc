@@ -350,6 +350,25 @@ defmodule AshRpc.Manifest.CustomTypesTest do
     assert %Manifest.Type{kind: :unknown} = action(m, Catalog, :amount_result).returns
   end
 
+  test "a custom_type_fields: value that isn't a 1-arity function raises" do
+    manifest =
+      ManifestBuilder.generate!([%{resource: AshRpc.Test.Post, action: :read, config: %{}}])
+
+    use_site = TypeResolver.resolve(Palette, [])
+
+    for bad <- [nil, :fields, fn -> nil end] do
+      message = "custom_type_fields: must be a 1-arity function, got: #{inspect(bad)}"
+
+      assert_raise ArgumentError, message, fn ->
+        Decorator.decorate(manifest, MappingSource, custom_type_fields: bad)
+      end
+
+      assert_raise ArgumentError, message, fn ->
+        Decorator.decorate_type(use_site, :camel_case, MappingSource, custom_type_fields: bad)
+      end
+    end
+  end
+
   test "extra_types: declares types used only outside the manifest" do
     m =
       [%{resource: AshRpc.Test.Post, action: :read, config: %{}}]

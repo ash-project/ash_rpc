@@ -133,6 +133,43 @@ defmodule AshRpc.Manifest.DecoratorTest do
                  end
   end
 
+  defp decorate_list_posts(entry_opts) do
+    [
+      %{
+        resource: AshRpc.Test.Post,
+        action: :read,
+        config: %{ash_rpc_test: %{name: "list_posts", opts: entry_opts}}
+      }
+    ]
+    |> AshRpc.Test.ManifestBuilder.generate!()
+    |> Decorator.decorate(AshRpc.Test.MappingSource)
+  end
+
+  test "a malformed load_restrictions raises, naming the entrypoint" do
+    for bad <- [
+          nil,
+          {:allowed, [:author]},
+          {:deny, ["author"]},
+          {:allow, [author: :name]},
+          {:deny, [comments: ["post"]]},
+          {:allow, nil},
+          {:deny, [:author], :extra}
+        ] do
+      assert_raise ArgumentError,
+                   ~s(invalid load_restrictions on wire entrypoint "list_posts": #{inspect(bad)}; ) <>
+                     "expected :none, {:allow, tree} or {:deny, tree}, where a tree is an atom, " <>
+                     "or a list of atoms and {atom, list} pairs",
+                   fn -> decorate_list_posts(load_restrictions: bad) end
+    end
+  end
+
+  test "well-formed load_restrictions decorate unchanged" do
+    for ok <- [:none, {:allow, []}, {:deny, :author}, {:allow, [:author, comments: [:post]]}] do
+      m = decorate_list_posts(load_restrictions: ok)
+      assert AshRpc.Manifest.entrypoint_lookup(m)["list_posts"].load_restrictions == ok
+    end
+  end
+
   def owner_as_title(:owner_id), do: "title"
   def owner_as_title(field), do: AshRpc.FieldFormatter.format_field_name(field, :camel_case)
 
