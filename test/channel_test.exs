@@ -53,6 +53,19 @@ defmodule AshRpc.ChannelTest do
     assert Process.alive?(socket.channel_pid)
   end
 
+  test "a payload that is not a map is invalid_request_format", %{socket: socket} do
+    for event <- ["run", "validate"] do
+      ref = push(socket, event, ["x"])
+
+      assert_reply(
+        ref,
+        :ok,
+        %{"success" => false, "errors" => [%{"type" => "invalid_request_format"}]},
+        @reply_timeout
+      )
+    end
+  end
+
   test "unknown events reply error", %{socket: socket} do
     ref = push(socket, "nope", %{"a" => 1})
 

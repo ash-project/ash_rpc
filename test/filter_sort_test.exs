@@ -214,6 +214,110 @@ defmodule AshRpc.FilterSortTest do
     end
   end
 
+  # A mutation or generic action is refused before it runs when a relationship
+  # it loads carries a filter or sort error, with the error a read gets.
+  describe "errors in nested query options outside a read" do
+    @bad_comments %{"comments" => %{"fields" => ["id"], "filter" => %{"nope" => %{"eq" => 1}}}}
+
+    defp posts_titled(title) do
+      require Ash.Query
+      Post |> Ash.Query.filter(title == ^title) |> Ash.read!()
+    end
+
+    defp assert_unknown_nested_filter(error) do
+      assert error["type"] == "unknown_field"
+      assert error["fields"] == ["nope"]
+      assert error["path"] == ["comments", "filter"]
+    end
+
+    test "a create creates nothing" do
+      title = "nested-create-#{System.unique_integer([:positive])}"
+
+      run_error(%{
+        "action" => "create_post",
+        "input" => %{"title" => title},
+        "fields" => ["id", @bad_comments]
+      })
+      |> assert_unknown_nested_filter()
+
+      assert posts_titled(title) == []
+    end
+
+    test "an update changes nothing" do
+      post = Ash.create!(Post, %{title: "nested-before"})
+
+      run_error(%{
+        "action" => "update_post",
+        "identity" => post.id,
+        "input" => %{"title" => "nested-after"},
+        "fields" => ["id", @bad_comments]
+      })
+      |> assert_unknown_nested_filter()
+
+      assert Ash.get!(Post, post.id).title == "nested-before"
+    end
+
+    test "a destroy deletes nothing" do
+      post = Ash.create!(Post, %{title: "nested-destroy"})
+
+      run_error(%{
+        "action" => "destroy_post",
+        "identity" => post.id,
+        "fields" => ["id", @bad_comments]
+      })
+      |> assert_unknown_nested_filter()
+
+      assert {:ok, _} = Ash.get(Post, post.id)
+    end
+
+    test "a destroy with an error two relationships deep deletes nothing" do
+      post = Ash.create!(Post, %{title: "nested-destroy-deep"})
+      posts = %{"posts" => %{"fields" => ["id"], "sort" => "nope"}}
+
+      error =
+        run_error(%{
+          "action" => "destroy_post",
+          "identity" => post.id,
+          "fields" => ["id", %{"author" => [posts]}]
+        })
+
+      assert error["type"] == "unknown_field"
+      assert error["path"] == ["author", "posts", "sort"]
+      assert {:ok, _} = Ash.get(Post, post.id)
+    end
+
+    test "a destroy with an error under a calculation's nested load deletes nothing" do
+      post = Ash.create!(Post, %{title: "nested-destroy-calc"})
+
+      run_error(%{
+        "action" => "destroy_post",
+        "identity" => post.id,
+        "fields" => ["id", %{"selfPost" => ["id", @bad_comments]}]
+      })
+      |> assert_unknown_nested_filter()
+
+      assert {:ok, _} = Ash.get(Post, post.id)
+    end
+
+    test "a generic action returning resources is refused" do
+      run_error(%{"action" => "catalog_search_posts", "fields" => ["id", @bad_comments]})
+      |> assert_unknown_nested_filter()
+    end
+
+    test "a valid nested filter still loads on a create" do
+      title = "nested-ok-#{System.unique_integer([:positive])}"
+
+      assert %{"success" => true, "data" => %{"comments" => []}} =
+               AshRpc.run_action(@profile, ctx(), %{
+                 "action" => "create_post",
+                 "input" => %{"title" => title},
+                 "fields" => [
+                   %{"comments" => %{"fields" => ["id"], "filter" => %{"rating" => %{"eq" => 1}}}}
+                 ]
+               })
+    end
+  end
+
   describe "sort strings" do
     setup do
       seed_posts()
@@ -258,6 +362,24 @@ defmodule AshRpc.FilterSortTest do
     test "a sort list with a map entry is invalid_sort" do
       assert run_error(%{"action" => "list_posts", "sort" => [%{"title" => "asc"}]}) ==
                @invalid_sort
+    end
+
+    # JSON booleans decode to atoms, but they are not field names.
+    test "a boolean sort entry is invalid_sort" do
+      for entry <- [true, false] do
+        assert run_error(%{"action" => "list_posts", "sort" => ["title", entry]}) ==
+                 @invalid_sort
+      end
+    end
+
+    test "a boolean nested sort entry is invalid_sort" do
+      error =
+        run_error(%{
+          "action" => "list_posts",
+          "fields" => [%{"comments" => %{"sort" => [false], "fields" => ["body"]}}]
+        })
+
+      assert error == %{@invalid_sort | "path" => ["comments", "sort"]}
     end
 
     test "a nested sort map is invalid_sort" do

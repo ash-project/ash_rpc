@@ -139,6 +139,59 @@ defmodule AshRpc.TypedFieldSelectionTest do
     end
   end
 
+  describe "an embedded resource named bare in a typed map or tuple" do
+    # As on a resource: its calculations aren't loaded, so it needs a selection.
+    # Other bare typed sub-fields come back whole.
+    defp bare_embedded_error(field, path) do
+      %{
+        "type" => "requires_field_selection",
+        "message" => "%{fieldType} %{field} requires field selection",
+        "shortMessage" => "Field selection required",
+        "vars" => %{"field" => field, "fieldType" => "Embedded resource"},
+        "path" => path,
+        "fields" => [field],
+        "details" => %{
+          "suggestion" => "Specify which fields to select from this embedded resource",
+          "hint" => AshRpc.Profile.default_stale_client_hint()
+        }
+      }
+    end
+
+    test "is requires_field_selection in a typed map" do
+      assert %{"success" => false, "errors" => [bare_embedded_error("settingsRows", [])]} ==
+               run("catalog_digest", ["totalCount", "settingsRows"])
+    end
+
+    test "is requires_field_selection in a tuple" do
+      assert %{"success" => false, "errors" => [bare_embedded_error("settings", [])]} ==
+               run("catalog_labelled_settings", ["label", "settings"])
+    end
+
+    test "is requires_field_selection in a read's tuple attribute" do
+      assert %{
+               "success" => false,
+               "errors" => [
+                 bare_embedded_error("labelledSettings.settings", ["labelledSettings"])
+               ]
+             } == run("list_places", ["id", %{"labelledSettings" => ["settings"]}])
+    end
+
+    test "an empty selection is the same as naming it bare" do
+      assert %{"success" => false, "errors" => [bare_embedded_error("settingsRows", [])]} ==
+               run("catalog_digest", [%{"settingsRows" => []}])
+
+      assert %{"success" => false, "errors" => [bare_embedded_error("settings", [])]} ==
+               run("catalog_labelled_settings", [%{"settings" => []}])
+    end
+
+    test "with a selection, its attributes are returned" do
+      assert %{
+               "success" => true,
+               "data" => %{"settingsRows" => [%{"themeName" => "dark"}]}
+             } == run("catalog_digest", [%{"settingsRows" => ["themeName"]}])
+    end
+  end
+
   describe "requires_field_selection on typed values" do
     test "top-level typed return keeps the pathless wire shape" do
       rt = AshRpc.Runtime.new(AshRpc.Test.Profile)
@@ -314,6 +367,78 @@ defmodule AshRpc.TypedFieldSelectionTest do
                  }
                ]
              } = run("list_projects", ["id", %{"palette" => ["primary"]}, "nonExistent"])
+    end
+  end
+
+  describe "a nested selection that is not a list" do
+    # JSON null, a string or a number where a field list belongs is
+    # unsupported_field_combination, as it is for a resource attribute.
+    defp shape_error(action, fields) do
+      assert %{"success" => false, "errors" => [error]} = run(action, fields)
+      Map.take(error, ["type", "fields", "path", "vars"])
+    end
+
+    defp unsupported(field, field_type, path \\ []),
+      do: %{
+        "type" => "unsupported_field_combination",
+        "fields" => [field],
+        "path" => path,
+        "vars" => %{"field" => field, "fieldType" => field_type}
+      }
+
+    for {label, value} <- [{"null", nil}, {"a string", "x"}, {"a number", 5}] do
+      test "for a union attribute: #{label}" do
+        assert shape_error("list_widgets", [%{"content" => unquote(value)}]) ==
+                 unsupported("content", "union")
+      end
+
+      test "for a typed map field of a typed map: #{label}" do
+        assert shape_error("catalog_digest", [%{"results" => unquote(value)}]) ==
+                 unsupported("results", "typed value")
+      end
+
+      test "for a tuple element: #{label}" do
+        assert shape_error("place_labelled_points", [%{"start" => unquote(value)}]) ==
+                 unsupported("start", "typed value")
+      end
+    end
+
+    test "for an array-of-unions attribute" do
+      assert shape_error("list_widgets", [%{"blocks" => nil}]) == unsupported("blocks", "union")
+    end
+
+    test "for an embedded-resource field of a typed map" do
+      assert shape_error("catalog_digest", [%{"settingsRows" => "x"}]) ==
+               unsupported("settingsRows", "embedded resource")
+    end
+
+    test "for a declared custom type's field" do
+      assert shape_error("catalog_string_keyed_palette_box", [%{"palette" => nil}]) ==
+               unsupported("palette", "typed value")
+    end
+
+    test "for a tuple element named next to others in one map" do
+      # Each entry of a multi-key map is checked as its own one-key map.
+      assert shape_error("place_labelled_points", [%{"start" => "x", "finish" => ["x"]}]) ==
+               unsupported("start", "typed value")
+
+      # A primitive element given a nested selection is rejected as when it
+      # is the map's only key.
+      assert shape_error("place_labelled_points", [%{"label" => 5, "finish" => ["x"]}]) ==
+               shape_error("place_labelled_points", [%{"label" => 5}])
+
+      assert %{"type" => "invalid_field_selection", "path" => ["label"]} =
+               shape_error("place_labelled_points", [%{"label" => 5}])
+    end
+
+    test "a map is not a field list either, except for a union" do
+      assert shape_error("catalog_digest", [%{"results" => %{"nope" => []}}]) ==
+               unsupported("results", "typed value")
+    end
+
+    test "a union attribute still takes a map of members" do
+      assert %{"success" => true} =
+               run("list_widgets", ["id", %{"content" => %{"note" => []}}])
     end
   end
 end

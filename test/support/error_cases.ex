@@ -62,6 +62,7 @@ defmodule AshRpc.Test.ErrorCases do
       {"load_not_allowed", {:load_not_allowed, ["author.posts"]}},
       {"load_denied", {:load_denied, ["secret"]}},
       {"load_not_allowed_internal_path", {:load_not_allowed, [[:author, :post_count]]}},
+      {"invalid_request_format", {:invalid_request_format, ["x"]}},
       {"invalid_input_format", {:invalid_input_format, "x"}},
       {"unknown_input", {:unknown_input, "bogusKey"}},
       {"unknown_input_nested", {:unknown_input, "bogusKey", ["settings", 0]}},

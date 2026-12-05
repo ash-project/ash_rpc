@@ -766,11 +766,53 @@ defmodule AshRpc.FieldSelectorTest do
                {:error, {:unknown_field, :nested, "map", []}}
     end
 
+    test "a top-level selection that is not a list is invalid_fields_type" do
+      for {resource, action} <- [
+            {AshRpc.Test.Catalog, :task_stats},
+            {AshRpc.Test.Place, :coordinates_info}
+          ] do
+        assert process(resource, action, nil) == {:error, {:invalid_fields_type, nil}}
+      end
+    end
+
     test "a typed-struct field selected with calculation arguments is invalid_field_format" do
       field = %{view_count: %{args: %{}, fields: []}}
 
       assert process(AshRpc.Test.Project, :read, [%{stats: [field]}]) ==
                {:error, {:invalid_field_format, field, [:stats]}}
+    end
+
+    # JSON has only string keys; a run_action/4 caller building params in
+    # Elixir can send others. The key comes back inspected, a JSON-safe
+    # string, at the end of `fields`.
+    for {label, action, fields, field, path} <- [
+          {"an integer key at the top", "list_posts", [%{1 => ["id"]}], "1", []},
+          {"a float key at the top", "list_posts", [%{1.5 => ["id"]}], "1.5", []},
+          {"a list key at the top", "list_posts", [%{["x"] => ["id"]}], ~s(["x"]), []},
+          {"a map key at the top", "list_posts", [%{%{} => ["id"]}], "%{}", []},
+          {"an integer-named tuple entry", "list_posts", [{1, ["id"]}], "1", []},
+          {"an integer key inside a relationship", "list_posts", [%{"author" => [%{1 => ["x"]}]}],
+           "author.1", ["author"]},
+          {"an integer key inside an envelope's fields", "list_posts",
+           [%{"comments" => %{"fields" => [%{2 => []}], "limit" => 1}}], "comments.2",
+           ["comments"]},
+          {"an integer key inside an embedded resource", "list_posts",
+           [%{"settings" => [%{1 => []}]}], "settings.1", ["settings"]},
+          {"an integer key inside a union member's embedded resource", "list_widgets",
+           [%{"content" => [%{"text" => [%{1 => []}]}]}], "content.text.1", ["content", "text"]},
+          {"an integer key inside a typed map's embedded resource", "catalog_digest",
+           [%{"settingsRows" => [%{1 => []}]}], "settingsRows.1", ["settingsRows"]},
+          {"an integer key in a generic action's resources", "catalog_search_posts",
+           ["id", %{1 => []}], "1", []},
+          {"an integer key given calculation arguments", "list_posts", [%{1 => %{"args" => %{}}}],
+           "1", []}
+        ] do
+      test "#{label} is unknown_field" do
+        assert %{"type" => "unknown_field", "fields" => [field], "path" => path} =
+                 single_error(run(unquote(action), unquote(Macro.escape(fields))))
+
+        assert {field, path} == {unquote(field), unquote(path)}
+      end
     end
   end
 end

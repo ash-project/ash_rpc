@@ -50,9 +50,18 @@ defmodule AshRpc.Pipeline do
   # Options: `:entrypoint` (use this `AshRpc.Entrypoint` instead of the
   # `action` param) and `:validation_mode?` (set by `AshRpc.validate_action/4`:
   # `fields` becomes optional, and field selection is skipped without it).
-  @spec parse_request(AshRpc.Runtime.t(), AshRpc.Context.t(), map(), keyword()) ::
+  #
+  # Params that aren't a map (a channel payload can be any JSON value) are
+  # `{:invalid_request_format, params}`.
+  @spec parse_request(AshRpc.Runtime.t(), AshRpc.Context.t(), term(), keyword()) ::
           {:ok, Request.t()} | {:error, term()}
-  def parse_request(runtime, %AshRpc.Context{} = ctx, params, opts \\ []) do
+  def parse_request(runtime, ctx, params, opts \\ [])
+
+  def parse_request(_runtime, %AshRpc.Context{}, params, _opts)
+      when not is_map(params) or is_struct(params),
+      do: {:error, {:invalid_request_format, params}}
+
+  def parse_request(runtime, %AshRpc.Context{} = ctx, params, opts) do
     validation_mode? = Keyword.get(opts, :validation_mode?, false)
 
     normalized_params =
@@ -142,14 +151,40 @@ defmodule AshRpc.Pipeline do
       domain: request.entrypoint.domain
     ]
 
-    case request.action.type do
-      :read -> execute_read_action(request, opts)
-      :create -> execute_create_action(request, opts)
-      :update -> execute_update_action(request, opts)
-      :destroy -> execute_destroy_action(request, opts)
-      :action -> execute_generic_action(request, opts)
+    case {request.action.type, load_query_errors(request.load)} do
+      {:read, _errors} -> execute_read_action(request, opts)
+      {_type, [_ | _] = errors} -> {:error, Ash.Error.to_error_class(errors)}
+      {:create, []} -> execute_create_action(request, opts)
+      {:update, []} -> execute_update_action(request, opts)
+      {:destroy, []} -> execute_destroy_action(request, opts)
+      {:action, []} -> execute_generic_action(request, opts)
     end
   end
+
+  # The filter and sort errors on the relationship queries `request.load`
+  # carries (`AshRpc.FilterInput`, added by the field selector), with the path
+  # a read reports them under. A read gets them from Ash; any other action is
+  # refused with them before it runs, since Ash would only see them after the
+  # action's side effects. Like Ash: a relationship query already holds the
+  # errors of the queries it loads, a nested load list adds
+  # `[:load, field]`, and a calculation's nested load adds nothing.
+  defp load_query_errors(load) when is_list(load) do
+    Enum.flat_map(load, fn
+      {name, %Ash.Query{errors: errors}} ->
+        Ash.Error.set_path(errors, [:load, name])
+
+      {name, nested} when is_list(nested) ->
+        Ash.Error.set_path(load_query_errors(nested), [:load, name])
+
+      {_calculation, {_args, nested}} ->
+        load_query_errors(nested)
+
+      _entry ->
+        []
+    end)
+  end
+
+  defp load_query_errors(_load), do: []
 
   @doc false
   # Stage 3: applies field selection to the Ash result using the request's
@@ -344,7 +379,7 @@ defmodule AshRpc.Pipeline do
   # For a parse_request failure: only where field-selection paths start, so
   # ErrorBuilder can name them; nil before the entrypoint resolves. Ash errors
   # keep the unscoped handling they get today (no domain).
-  def parse_error_scope(runtime, params, opts) when is_map(params) do
+  def parse_error_scope(runtime, params, opts) when is_map(params) and not is_struct(params) do
     case parse_error_entrypoint(runtime, params, opts) do
       %AshRpc.Entrypoint{resource: resource, action: action} ->
         action_struct = Map.get(runtime.action_lookup, {resource, action})
@@ -388,7 +423,9 @@ defmodule AshRpc.Pipeline do
           name when name in [nil, ""] ->
             {:error, {:missing_required_parameter, :action}}
 
-          name when is_binary(name) or is_atom(name) ->
+          # An atom is a name from a server-side caller; JSON booleans decode
+          # to atoms but are not names.
+          name when is_binary(name) or (is_atom(name) and not is_boolean(name)) ->
             case Map.fetch(runtime.entrypoints, to_string(name)) do
               {:ok, entrypoint} -> {:ok, entrypoint}
               :error -> {:error, {:action_not_found, name}}
@@ -402,9 +439,12 @@ defmodule AshRpc.Pipeline do
 
   # The `tenant` request param is passed to Ash, which converts strings,
   # integers and atoms (`Ash.ToTenant`); anything else can't be a tenant.
-  # The transport tenant is not a request param and is not checked.
+  # Atoms come from server-side callers: JSON booleans decode to atoms but
+  # are not tenants (`nil` is no tenant param). The transport tenant is not a
+  # request param and is not checked.
   defp validate_tenant_param(tenant)
-       when is_binary(tenant) or is_integer(tenant) or is_atom(tenant),
+       when is_binary(tenant) or is_integer(tenant) or
+              (is_atom(tenant) and not is_boolean(tenant)),
        do: :ok
 
   defp validate_tenant_param(tenant), do: {:error, {:invalid_tenant_type, tenant}}
@@ -440,8 +480,9 @@ defmodule AshRpc.Pipeline do
   # Requested names resolve by exact lookup among the exposed fields' client
   # names. A miss (another casing, a field the entrypoint doesn't expose, or
   # any name when nothing is exposed) is an error listing the allowed names.
+  # `[]` asks for no metadata, on every action type.
   defp resolve_show_metadata(requested, entrypoint, _action, runtime)
-       when is_list(requested) and requested != [] do
+       when is_list(requested) do
     exposed = entrypoint.exposed_metadata_fields
     names = client_metadata_names(entrypoint, runtime)
 
@@ -467,7 +508,9 @@ defmodule AshRpc.Pipeline do
        when not is_list(requested) and not is_nil(requested),
        do: {:error, {:invalid_metadata_fields_type, requested}}
 
-  defp resolve_show_metadata(_requested, entrypoint, action, _runtime) do
+  # No param: a create, update or destroy returns every exposed field, a read
+  # none.
+  defp resolve_show_metadata(nil, entrypoint, action, _runtime) do
     exposed = entrypoint.exposed_metadata_fields
 
     if Introspection.metadata_enabled?(exposed) and action.type in [:create, :update, :destroy],

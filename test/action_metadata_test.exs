@@ -223,6 +223,23 @@ defmodule AshRpc.ActionMetadataTest do
       assert [] = Ash.read!(AshRpc.Test.Post)
     end
 
+    # As on a read, [] asks for no metadata; leaving the param out asks for
+    # every exposed field.
+    test "an empty metadataFields list returns no metadata key" do
+      post = create_post("Opted out")
+
+      for params <- [
+            %{"action" => "create_post_with_metadata", "input" => %{"title" => "t"}},
+            %{"action" => "update_post_with_metadata", "identity" => post.id},
+            %{"action" => "destroy_post_with_metadata", "identity" => post.id}
+          ] do
+        result = run(Map.put(params, "metadataFields", []))
+
+        assert %{"success" => true} = result
+        refute Map.has_key?(result, "metadata"), "#{params["action"]}: #{inspect(result)}"
+      end
+    end
+
     test "no metadata key when the entrypoint exposes none" do
       result =
         run(%{

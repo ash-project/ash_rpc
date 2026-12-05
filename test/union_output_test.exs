@@ -634,6 +634,58 @@ defmodule AshRpc.UnionOutputTest do
                })
     end
 
+    # The pipeline loads a generic action's return only when it is a
+    # resource, so a calculation in a member's embedded value is rejected
+    # (a read loads it: "embedded member output").
+    test "a calculation of an embedded member is invalid_field_selection" do
+      assert %{
+               "success" => false,
+               "errors" => [
+                 %{
+                   "type" => "invalid_field_selection",
+                   "message" =>
+                     "Cannot load calculations or relationships of the value of %{fieldType} %{field}",
+                   "shortMessage" => "Invalid field selection",
+                   "vars" => %{"field" => "settings", "fieldType" => "union member"},
+                   "path" => [],
+                   "fields" => ["settings"],
+                   "details" => %{"suggestion" => "Select only attributes of its value"}
+                 }
+               ]
+             } ==
+               run(%{
+                 "action" => "catalog_settings_payload",
+                 "fields" => [%{"settings" => ["themeName", "themeLabel"]}]
+               })
+    end
+
+    test "a relationship of a resource member is invalid_field_selection" do
+      assert %{
+               "success" => false,
+               "errors" => [
+                 %{
+                   "type" => "invalid_field_selection",
+                   "message" =>
+                     "Cannot load calculations or relationships of the value of %{fieldType} %{field}",
+                   "vars" => %{"field" => "post", "fieldType" => "union member"},
+                   "fields" => ["post"]
+                 }
+               ]
+             } =
+               run(%{
+                 "action" => "catalog_settings_payload",
+                 "fields" => [%{"post" => ["id", %{"comments" => ["id"]}]}]
+               })
+    end
+
+    test "attributes of an embedded member are selected" do
+      assert %{"success" => true, "data" => %{"settings" => %{"themeName" => "dark"}}} ==
+               run(%{
+                 "action" => "catalog_settings_payload",
+                 "fields" => [%{"settings" => ["themeName"]}]
+               })
+    end
+
     test "a bare member value is invalid_union_return" do
       assert %{"success" => false, "errors" => [@invalid_union_return]} ==
                run(%{"action" => "payload", "fields" => ["text"]})

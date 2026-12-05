@@ -156,6 +156,8 @@ defmodule AshRpc.Test.ManifestBuilder do
     {"catalog_publication_date", AshRpc.Test.Catalog, :publication_date},
     {"catalog_important_dates", AshRpc.Test.Catalog, :important_dates},
     {"catalog_digest", AshRpc.Test.Catalog, :digest},
+    {"catalog_settings_payload", AshRpc.Test.Catalog, :settings_payload},
+    {"catalog_labelled_settings", AshRpc.Test.Catalog, :labelled_settings},
     {"catalog_assign", AshRpc.Test.Catalog, :assign},
     {"catalog_assign_many", AshRpc.Test.Catalog, :assign_many},
     {"catalog_redeem_voucher", AshRpc.Test.Catalog, :redeem_voucher},

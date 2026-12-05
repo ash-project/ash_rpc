@@ -130,8 +130,8 @@ defmodule AshRpc.MultitenancyTest do
     end
   end
 
-  # A tenant that isn't a string, integer or atom used to reach Ash and come
-  # back as unknown_error.
+  # A tenant that isn't a string, integer or non-boolean atom used to reach
+  # Ash and come back as unknown_error.
   describe "a tenant param that is not a scalar" do
     defp invalid_tenant(tenant, key) do
       %{
@@ -146,7 +146,8 @@ defmodule AshRpc.MultitenancyTest do
     end
 
     test "is invalid_tenant_type in run_action and validate_action" do
-      for tenant <- [%{"id" => "w1"}, ["w1"], 1.5] do
+      # JSON true and false decode to atoms, but are not tenants.
+      for tenant <- [%{"id" => "w1"}, ["w1"], 1.5, true, false] do
         params = %{"action" => "list_notes", "fields" => ["title"], "tenant" => tenant}
 
         assert parse(ctx(), params) == {:error, {:invalid_tenant_type, tenant}}
@@ -173,10 +174,11 @@ defmodule AshRpc.MultitenancyTest do
              } = error
     end
 
-    test "string, integer and boolean tenants still reach the request" do
+    test "string, integer and other atom tenants still reach the request" do
       params = %{"action" => "list_posts", "fields" => ["title"]}
 
-      for tenant <- ["org_1", 7, true] do
+      # An atom other than a boolean comes from a server-side caller.
+      for tenant <- ["org_1", 7, :org_1] do
         assert {:ok, %AshRpc.Request{tenant: ^tenant}} =
                  parse(ctx(), Map.put(params, "tenant", tenant))
       end

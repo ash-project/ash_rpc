@@ -33,6 +33,14 @@ defmodule AshRpc.Test.Place do
       ]
 
     attribute :location, AshRpc.Test.GeoPoint, public?: true
+
+    # An embedded resource as a tuple element (field selection only).
+    attribute :labelled_settings, :tuple,
+      public?: true,
+      constraints: [
+        fields: [label: [type: :string], settings: [type: AshRpc.Test.PostSettings]]
+      ]
+
     attribute :route, {:array, AshRpc.Test.GeoPoint}, public?: true
   end
 

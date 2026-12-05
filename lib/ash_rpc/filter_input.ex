@@ -140,9 +140,11 @@ defmodule AshRpc.FilterInput do
     end
   end
 
-  # An atom is an internal name from a server-side caller.
-  defp sort_field(_rt, _resource, entry) when is_atom(entry) and not is_nil(entry),
-    do: {:ok, Atom.to_string(entry)}
+  # An atom is an internal name from a server-side caller. JSON null and
+  # booleans decode to atoms but are not names.
+  defp sort_field(_rt, _resource, entry)
+       when is_atom(entry) and not is_nil(entry) and not is_boolean(entry),
+       do: {:ok, Atom.to_string(entry)}
 
   defp sort_field(_rt, _resource, entry), do: {:error, invalid_sort(entry)}
 

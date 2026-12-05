@@ -8,6 +8,8 @@ defmodule AshRpc.UnionInputTest do
   # Ledger.count is a union of `number: :integer` and `label: :string`.
   @profile AshRpc.Test.Profile
 
+  defp run(params), do: AshRpc.run_action(@profile, %AshRpc.Context{}, params)
+
   defp create_ledger(count) do
     AshRpc.run_action(@profile, %AshRpc.Context{}, %{
       "action" => "create_ledger",
@@ -37,9 +39,128 @@ defmodule AshRpc.UnionInputTest do
     end
   end
 
-  describe "invalid_union_input in calculation arguments and filter values" do
-    defp run(params), do: AshRpc.run_action(@profile, %AshRpc.Context{}, params)
+  # Ash would try each member in order on a bare value; `"5"` casts as the
+  # integer member first.
+  describe "the member the client named" do
+    test "with a null value is a null union, which a required argument refuses" do
+      assert %{"success" => true, "data" => %{"count" => nil}} =
+               create_ledger(%{"number" => nil})
 
+      Ash.create!(AshRpc.Test.Ledger, %{})
+
+      assert %{"success" => false, "errors" => [error | _]} =
+               run(%{
+                 "action" => "list_ledgers",
+                 "fields" => [
+                   "id",
+                   %{"choiceLabel" => %{"args" => %{"choice" => %{"number" => nil}}}}
+                 ]
+               })
+
+      assert %{"type" => "invalid_calculation_argument"} = error
+    end
+
+    test "is kept when the value also casts as an earlier member" do
+      assert %{"success" => true, "data" => %{"count" => %{"label" => "5"}}} =
+               create_ledger(%{"label" => "5"})
+    end
+
+    test "is kept in an array and in a typed map" do
+      assert %{"success" => true, "data" => data} =
+               run(%{
+                 "action" => "create_ledger",
+                 "input" => %{
+                   "entries" => [%{"label" => "5"}, %{"number" => 5}],
+                   "slot" => %{"choice" => %{"label" => "6"}}
+                 },
+                 "fields" => [
+                   %{"entries" => ["number", "label"]},
+                   %{"slot" => [%{"choice" => ["number", "label"]}]}
+                 ]
+               })
+
+      assert data == %{
+               "entries" => [%{"label" => "5"}, %{"number" => 5}],
+               "slot" => %{"choice" => %{"label" => "6"}}
+             }
+    end
+
+    test "is kept in a filter value" do
+      %{"data" => %{"id" => number_id}} = create_ledger(%{"number" => 5})
+      %{"data" => %{"id" => label_id}} = create_ledger(%{"label" => "5"})
+
+      ids = fn value ->
+        assert %{"success" => true, "data" => rows} =
+                 run(%{
+                   "action" => "list_ledgers",
+                   "fields" => ["id"],
+                   "filter" => %{"count" => %{"eq" => value}}
+                 })
+
+        Enum.map(rows, & &1["id"])
+      end
+
+      assert label_id in ids.(%{"label" => "5"})
+      refute number_id in ids.(%{"label" => "5"})
+      assert number_id in ids.(%{"number" => 5})
+      refute label_id in ids.(%{"number" => 5})
+    end
+
+    test "a filter value the named member can't take is invalid_filter_value" do
+      assert %{"success" => false, "errors" => [error]} =
+               run(%{
+                 "action" => "list_ledgers",
+                 "fields" => ["id"],
+                 "filter" => %{"count" => %{"eq" => %{"number" => "abc"}}}
+               })
+
+      assert error == %{
+               "type" => "invalid_filter_value",
+               "message" => "Invalid filter value",
+               "shortMessage" => "Invalid filter value",
+               "vars" => %{},
+               "path" => ["filter", "count", "eq"],
+               "fields" => [],
+               "details" => %{"expected" => "A value of the field's type"}
+             }
+    end
+
+    test "a value the named member can't take is not stored under another member" do
+      # Widget.content: `text` is an embedded TextBlock, `note` a string.
+      assert %{"success" => false, "errors" => [error]} =
+               run(%{
+                 "action" => "create_widget",
+                 "input" => %{"content" => %{"text" => "plain"}},
+                 "fields" => ["id"]
+               })
+
+      # Ash reports its cast error on the attribute, so `path` is `[]`.
+      assert %{
+               "type" => "invalid_attribute",
+               "fields" => ["content"],
+               "path" => [],
+               "message" => "is not a map"
+             } =
+               error
+    end
+
+    test "a tagged member still gets its tag" do
+      assert %{"success" => true, "data" => data} =
+               run(%{
+                 "action" => "create_widget",
+                 "input" => %{"content" => %{"checklist" => %{"title" => "Groceries"}}},
+                 "fields" => [%{"content" => [%{"checklist" => ["title", "contentType"]}]}]
+               })
+
+      assert data == %{
+               "content" => %{
+                 "checklist" => %{"title" => "Groceries", "contentType" => "checklist"}
+               }
+             }
+    end
+  end
+
+  describe "invalid_union_input in calculation arguments and filter values" do
     defp no_member_key(path) do
       %{
         "type" => "invalid_union_input",
@@ -226,6 +347,53 @@ defmodule AshRpc.UnionInputTest do
                "type" => "invalid_union_input",
                "message" => "Union input map contains multiple member keys: %{foundKeys}",
                "vars" => %{"expectedMembers" => "number, label", "foundKeys" => "number, label"}
+             } = error
+    end
+
+    test "a tag without the member key is rejected and collected with other errors" do
+      params = %{
+        "action" => "create_widget",
+        "input" => %{
+          "bogus" => 1,
+          "content" => %{"contentType" => "checklist", "title" => "Groceries"}
+        },
+        "fields" => ["id"]
+      }
+
+      expected = [
+        %{
+          "type" => "unknown_input",
+          "message" => "Unknown input %{field}",
+          "fields" => ["bogus"],
+          "path" => []
+        },
+        %{
+          "type" => "invalid_union_input",
+          "message" => "Union input map does not contain any valid member key",
+          "fields" => [],
+          "path" => ["content"]
+        }
+      ]
+
+      for result <- [run(params), AshRpc.validate_action(@profile, %AshRpc.Context{}, params)] do
+        assert %{"success" => false, "errors" => errors} = result
+        assert Enum.map(errors, &Map.take(&1, ["type", "message", "fields", "path"])) == expected
+      end
+    end
+
+    test "a tag naming one member next to another member's key is rejected" do
+      # The tag picks `checklist`; `note` is another member's key, not its own.
+      assert %{"success" => false, "errors" => [error]} =
+               run(%{
+                 "action" => "create_widget",
+                 "input" => %{"content" => %{"contentType" => "checklist", "note" => "x"}},
+                 "fields" => ["id"]
+               })
+
+      assert %{
+               "type" => "invalid_union_input",
+               "message" => "Union input map does not contain any valid member key",
+               "path" => ["content"]
              } = error
     end
 

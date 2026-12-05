@@ -251,6 +251,55 @@ defmodule AshRpc.KeywordTupleTest do
     end
   end
 
+  describe "a calculation in a tuple element's embedded value" do
+    # Ash can't load through a tuple, so a calculation selected in an
+    # element's value would be missing from the result.
+    defp value_calculation_error(field, path) do
+      %{
+        "type" => "invalid_field_selection",
+        "message" =>
+          "Cannot load calculations or relationships of the value of %{fieldType} %{field}",
+        "shortMessage" => "Invalid field selection",
+        "vars" => %{"field" => field, "fieldType" => "typed value"},
+        "path" => path,
+        "fields" => [field],
+        "details" => %{"suggestion" => "Select only attributes of its value"}
+      }
+    end
+
+    test "is invalid_field_selection in a generic action's return" do
+      assert %{"success" => false, "errors" => [value_calculation_error("settings", [])]} ==
+               run(%{
+                 "action" => "catalog_labelled_settings",
+                 "fields" => ["label", %{"settings" => ["themeName", "themeLabel"]}]
+               })
+    end
+
+    test "is invalid_field_selection in a read's tuple attribute" do
+      assert %{
+               "success" => false,
+               "errors" => [
+                 value_calculation_error("labelledSettings.settings", ["labelledSettings"])
+               ]
+             } ==
+               run(%{
+                 "action" => "list_places",
+                 "fields" => ["id", %{"labelledSettings" => [%{"settings" => ["themeLabel"]}]}]
+               })
+    end
+
+    test "attributes of the value are selected" do
+      assert %{
+               "success" => true,
+               "data" => %{"label" => "main", "settings" => %{"themeName" => "dark"}}
+             } ==
+               run(%{
+                 "action" => "catalog_labelled_settings",
+                 "fields" => ["label", %{"settings" => ["themeName"]}]
+               })
+    end
+  end
+
   describe "extraction templates" do
     setup do
       %{runtime: Runtime.new(@profile)}

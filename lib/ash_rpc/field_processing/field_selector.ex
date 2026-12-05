@@ -68,6 +68,10 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
       @default_ctx_flags
       |> Map.merge(Map.new(Keyword.take(opts, Map.keys(@default_ctx_flags))))
       |> Map.put(:runtime, runtime)
+      # Whether a load added at this point reaches Ash: only below a
+      # resource. The pipeline loads a generic action's return only when it
+      # is a resource, so above one, a selected calculation would be missing.
+      |> Map.put(:loads_carried?, false)
 
     action = Map.get(ctx.runtime.action_lookup, {resource, action_name})
 
@@ -160,6 +164,21 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
   defp select_primitive(type_info, requested_fields, path),
     do: throw({:invalid_field_selection, :primitive_type, type_info, requested_fields, path})
 
+  # A complex type's selection is a list. Below the top level it is the
+  # nested selection of the field that ends `path`, and anything else there
+  # (a map, JSON null, a string, a number) is unsupported_field_combination,
+  # as it is for a resource field. `kind` names the field's kind in the error.
+  defp require_list_selection!(requested_fields, _kind, _path) when is_list(requested_fields),
+    do: :ok
+
+  defp require_list_selection!(requested_fields, _kind, []),
+    do: throw({:invalid_fields_type, requested_fields})
+
+  defp require_list_selection!(requested_fields, kind, path) do
+    {parent, [field]} = Enum.split(path, -1)
+    throw({:unsupported_field_combination, kind, field, requested_fields, parent})
+  end
+
   # ---------------------------------------------------------------------------
   # Resource Field Selection
   # ---------------------------------------------------------------------------
@@ -168,6 +187,9 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
   #
   # Handles attributes, calculations, relationships, and aggregates.
   defp select_resource_fields(resource, requested_fields, path, ctx) do
+    require_list_selection!(requested_fields, :embedded_resource, path)
+    ctx = %{ctx | loads_carried?: true}
+
     Validation.check_for_duplicates(
       requested_fields,
       path,
@@ -888,6 +910,8 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
          path,
          ctx
        ) do
+    require_list_selection!(requested_fields, :field_constrained_type, path)
+
     if requested_fields == [] do
       throw({:requires_field_selection, :field_constrained_type, path})
     end
@@ -915,11 +939,15 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
   defp select_typed_entry(request, field, typed, path, {select, load, template} = acc, ctx) do
     case request do
       {:simple, field_name} ->
-        {select, load, template ++ [typed_field!(typed, field_name, path)]}
+        internal_name = typed_field!(typed, field_name, path)
+        sub_type = Type.find_field_type(typed.type_info, internal_name)
+        require_embedded_selection!(sub_type, internal_name, path, ctx)
+        {select, load, template ++ [internal_name]}
 
       {:nested, field_name, nested} ->
         internal_name = typed_field!(typed, field_name, path)
         sub_type = Type.find_field_type(typed.type_info, internal_name)
+        if nested == [], do: require_embedded_selection!(sub_type, internal_name, path, ctx)
 
         {_nested_select, nested_load, nested_template} =
           select_fields(sub_type, nested, path ++ [internal_name], ctx)
@@ -972,6 +1000,8 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
          ctx,
          error_type
        ) do
+    require_list_selection!(requested_fields, :field_constrained_type, path)
+
     if requested_fields == [] do
       throw({:requires_field_selection, :field_constrained_type, path})
     end
@@ -996,6 +1026,8 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
   # template stores both the field_name and its index for result processing.
   # When no fields are requested, all fields are returned.
   defp select_tuple_fields(%Ash.Info.Manifest.Type{} = type_info, requested_fields, path, ctx) do
+    require_list_selection!(requested_fields, :tuple, path)
+
     fields = Type.get_fields(type_info)
     field_names = Enum.map(fields, fn f -> f.name end)
 
@@ -1014,59 +1046,56 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
         &type_field_name(&1, type_info, ctx)
       )
 
-      Enum.reduce(requested_fields, {[], [], []}, fn field, {select, load, template} ->
-        case parse_field_request(field, ctx) do
-          {:simple, field_name} ->
-            field_atom = type_field_name(field_name, type_info, ctx)
+      tuple = %{type_info: type_info, fields: fields, field_names: field_names}
 
-            validate_field_exists_in_fields!(field_atom, fields, path, "tuple")
-
-            index = Enum.find_index(field_names, &(&1 == field_atom))
-            {select, load, template ++ [%{field_name: field_atom, index: index}]}
-
-          {:nested, field_name, nested_fields} ->
-            field_atom = type_field_name(field_name, type_info, ctx)
-
-            validate_field_exists_in_fields!(field_atom, fields, path, "tuple")
-
-            sub_type = Type.find_field_type(type_info, field_atom)
-            new_path = path ++ [field_atom]
-
-            {_nested_select, _nested_load, nested_template} =
-              select_fields(sub_type, nested_fields, new_path, ctx)
-
-            {select, load, template ++ [{field_atom, nested_template}]}
-
-          {:multi_nested, entries} ->
-            Enum.reduce(entries, {select, load, template}, fn {field_name, nested_fields},
-                                                              {s, l, t} ->
-              field_atom = type_field_name(field_name, type_info, ctx)
-
-              validate_field_exists_in_fields!(field_atom, fields, path, "tuple")
-
-              index = Enum.find_index(field_names, &(&1 == field_atom))
-
-              if is_list(nested_fields) do
-                sub_type = Type.find_field_type(type_info, field_atom)
-                new_path = path ++ [field_atom]
-
-                {_nested_select, _nested_load, nested_template} =
-                  select_fields(sub_type, nested_fields, new_path, ctx)
-
-                {s, l, t ++ [{field_atom, nested_template}]}
-              else
-                {s, l, t ++ [%{field_name: field_atom, index: index}]}
-              end
-            end)
-
-          {:with_query_opts, field_name, _opts, _fields} ->
-            reject_query_opts!(field_name, "tuple field", path)
-
-          {:with_args, _calc_name, _args, _fields, _unknown_keys} ->
-            throw({:invalid_field_format, field, path})
-        end
+      Enum.reduce(requested_fields, {[], [], []}, fn field, acc ->
+        select_tuple_entry(parse_field_request(field, ctx), field, tuple, path, acc, ctx)
       end)
     end
+  end
+
+  defp select_tuple_entry(request, field, tuple, path, {select, load, template} = acc, ctx) do
+    case request do
+      {:simple, field_name} ->
+        field_atom = tuple_field!(tuple, field_name, path, ctx)
+        sub_type = Type.find_field_type(tuple.type_info, field_atom)
+        require_embedded_selection!(sub_type, field_atom, path, ctx)
+        index = Enum.find_index(tuple.field_names, &(&1 == field_atom))
+        {select, load, template ++ [%{field_name: field_atom, index: index}]}
+
+      {:nested, field_name, nested_fields} ->
+        field_atom = tuple_field!(tuple, field_name, path, ctx)
+        sub_type = Type.find_field_type(tuple.type_info, field_atom)
+        if nested_fields == [], do: require_embedded_selection!(sub_type, field_atom, path, ctx)
+
+        {_nested_select, nested_load, nested_template} =
+          select_fields(sub_type, nested_fields, path ++ [field_atom], ctx)
+
+        # As in a typed map: Ash can't load through a tuple.
+        check_value_loadable!(:field_constrained_type, false, nested_load, field_atom, path)
+
+        {select, load, template ++ [{field_atom, nested_template}]}
+
+      # Each entry of a multi-key map is selected as its own one-key map.
+      {:multi_nested, entries} ->
+        Enum.reduce(entries, acc, fn {field_name, nested}, inner_acc ->
+          field_name
+          |> parse_nested(nested, ctx)
+          |> select_tuple_entry(%{field_name => nested}, tuple, path, inner_acc, ctx)
+        end)
+
+      {:with_query_opts, field_name, _opts, _fields} ->
+        reject_query_opts!(field_name, "tuple field", path)
+
+      {:with_args, _calc_name, _args, _fields, _unknown_keys} ->
+        throw({:invalid_field_format, field, path})
+    end
+  end
+
+  defp tuple_field!(tuple, field_name, path, ctx) do
+    field_atom = type_field_name(field_name, tuple.type_info, ctx)
+    validate_field_exists_in_fields!(field_atom, tuple.fields, path, "tuple")
+    field_atom
   end
 
   # ---------------------------------------------------------------------------
@@ -1086,6 +1115,10 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
          error_type,
          ctx
        ) do
+    # A union also takes a map of members.
+    unless is_map(requested_fields),
+      do: require_list_selection!(requested_fields, :union_attribute, path)
+
     members = type_info.members || []
     normalized_fields = normalize_union_fields(requested_fields)
 
@@ -1213,6 +1246,7 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
       select_fields(member.type, nested_fields, new_path, ctx)
 
     if nested_load != [] do
+      check_value_loadable!(:union_member, ctx.loads_carried?, nested_load, internal_name, path)
       check_load_allowed!(path, internal_name, ctx)
 
       {load_acc ++ [{internal_name, nested_load}],
@@ -1350,6 +1384,11 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
       field_name
   end
 
+  # Any other key (a number, list, map, … from a run_action/4 caller; JSON has
+  # only string keys) names no field. Its inspected form (`1`, `1.5`, `%{}`)
+  # is never looked up, so it fails as unknown_field with a JSON-safe name.
+  defp resolve_resource_field_name(_resource, field_name, _ctx), do: inspect(field_name)
+
   defp type_field_name(field_name, type_info, ctx) do
     case ClientNames.type_field(ctx.runtime, type_info, field_name) do
       {:ok, name} -> name
@@ -1414,6 +1453,16 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
     end
   end
 
+  # An embedded resource named bare (or with an empty selection) in a typed
+  # map, struct or tuple needs a selection, as on a resource: its calculations
+  # aren't loaded. Other bare typed sub-fields are taken whole.
+  defp require_embedded_selection!(%Type{} = sub_type, name, path, ctx) do
+    if classify_attribute_category_from_type(sub_type, ctx) == :embedded_resource,
+      do: throw({:requires_field_selection, :embedded_resource, name, path})
+  end
+
+  defp require_embedded_selection!(_sub_type, _name, _path, _ctx), do: :ok
+
   # Called at every point where this module appends to the Ash load statement:
   # a load can only reach the load statement through one of these calls, so the
   # entrypoint's load_restrictions cannot be bypassed by a load shape the
@@ -1422,7 +1471,7 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
     LoadRestrictions.check!(path ++ [internal_name], ctx.load_restrictions)
   end
 
-  # A calculation selected in a value that isn't loaded through (a nested
+  # A calculation or relationship selected in a value that isn't loaded through (a nested
   # load) would be missing from the result, so it is rejected.
   defp check_value_loadable!(field_type, loads_through?, nested_load, name, path) do
     if not loads_through? and nested_load != [],

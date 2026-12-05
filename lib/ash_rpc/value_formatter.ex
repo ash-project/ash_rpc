@@ -31,6 +31,10 @@ defmodule AshRpc.ValueFormatter do
       module has in the manifest: unloaded and forbidden values become `nil`,
       and a resource the manifest doesn't carry becomes `%{}`. A raw
       `%Ash.Union{}` becomes `%{member => value}`.
+    * Strict exposure applies only to field selection, not here: a whole
+      record emits every relationship loaded on it, including relationships
+      to resources the mapping source doesn't expose. Load only what the
+      client may see before formatting a record.
   """
 
   alias Ash.Info.Manifest
@@ -56,7 +60,9 @@ defmodule AshRpc.ValueFormatter do
   `:output` names fields by their decorated client names (overrides
   included), falling back to the output formatter only where decoration
   carries no name. `:input` resolves string keys by exact lookup
-  (`AshRpc.ClientNames`) and takes atom keys as internal names.
+  (`AshRpc.ClientNames`) and takes atom keys as internal names. A union
+  value on `:input` comes back as `%Ash.Union{type: member, value: formatted}`
+  for the member its key names, so Ash casts it to that member only.
 
   On `:input`, key misses and malformed union values are thrown as
   `{:unknown_nested_input, reasons}`, with the `t:input_error/0` reasons in
@@ -88,7 +94,7 @@ defmodule AshRpc.ValueFormatter do
     * `{:invalid_union_input, :not_a_map, path}`: a union value that is not a
       map.
     * `{:invalid_union_input, :no_member_key, member_names, path}`: no key
-      names a member.
+      names a member (a member's tag key alone doesn't).
     * `{:invalid_union_input, :multiple_member_keys, found, member_names, path}`:
       more than one key does.
 
@@ -114,6 +120,11 @@ defmodule AshRpc.ValueFormatter do
   action input. Client names resolve by exact lookup, and every key of a node
   with decorated names must be one of them. Nodes without decorated names, and
   unconstrained maps, keep their keys as sent.
+
+  A union value, at `value` or anywhere inside it, comes back as
+  `%Ash.Union{type: member, value: formatted}` for the member its key names
+  (with a tagged member's tag set in the value), so Ash casts it to that
+  member only.
 
   Returns `{:ok, formatted}` or `{:error, reasons}`. The reasons are every
   `{:unknown_input, key, path}` miss and `:invalid_union_input` reason of a
@@ -622,22 +633,24 @@ defmodule AshRpc.ValueFormatter do
   defp format_union_input(value, type_info, formatter, rt) do
     members = type_info.members || []
 
-    case identify_union_member_spec(value, members, type_info, rt) do
-      {:ok, member} ->
-        client_key = find_client_key_for_member(value, member.name, type_info, rt)
+    with {:ok, member} <- identify_union_member_spec(value, members, type_info, rt),
+         {:ok, client_key} <- find_client_key_for_member(value, member, members, type_info, rt) do
+      formatted =
+        case collect_input(client_key, fn ->
+               do_format(Map.get(value, client_key), member.type, [], formatter, :input, rt)
+             end) do
+          {:ok, formatted} -> formatted
+          {:misses, reasons} -> throw({:unknown_nested_input, reasons})
+        end
 
-        formatted =
-          case collect_input(client_key, fn ->
-                 do_format(Map.get(value, client_key), member.type, [], formatter, :input, rt)
-               end) do
-            {:ok, formatted} -> formatted
-            {:misses, reasons} -> throw({:unknown_nested_input, reasons})
-          end
-
-        maybe_inject_tag(formatted, member)
-
-      {:error, reason} ->
-        throw({:unknown_nested_input, [reason]})
+      # Ash casts an `%Ash.Union{}` to its `type`; a bare value would be cast
+      # to the first member that takes it. A null member value is a null
+      # union, so `allow_nil? false` still applies.
+      if is_nil(formatted),
+        do: nil,
+        else: %Ash.Union{type: member.name, value: maybe_inject_tag(formatted, member)}
+    else
+      {:error, reason} -> throw({:unknown_nested_input, [reason]})
     end
   end
 
@@ -691,11 +704,7 @@ defmodule AshRpc.ValueFormatter do
   end
 
   defp identify_key_based_union_member_spec(map, members, type_info, rt) do
-    member_names =
-      Enum.map(
-        members,
-        &FieldFormatter.format_field_name(to_string(&1.name), rt.output_formatter)
-      )
+    member_names = client_member_names(members, rt)
 
     matching_members =
       Enum.filter(members, fn member ->
@@ -737,9 +746,26 @@ defmodule AshRpc.ValueFormatter do
       else: ClientNames.type_field(rt, member_type, key)
   end
 
-  defp find_client_key_for_member(map, member_name, type_info, rt) do
-    Enum.find(Map.keys(map), &(ClientNames.union_member(rt, type_info, &1) == {:ok, member_name}))
+  # A member identified by its tag still needs its member key.
+  defp find_client_key_for_member(map, member, members, type_info, rt) do
+    case Enum.find(
+           Map.keys(map),
+           &(ClientNames.union_member(rt, type_info, &1) == {:ok, member.name})
+         ) do
+      nil ->
+        {:error, {:invalid_union_input, :no_member_key, client_member_names(members, rt), []}}
+
+      client_key ->
+        {:ok, client_key}
+    end
   end
+
+  defp client_member_names(members, rt),
+    do:
+      Enum.map(
+        members,
+        &FieldFormatter.format_field_name(to_string(&1.name), rt.output_formatter)
+      )
 
   # Find union member for output (matches on map keys by member name)
   defp find_union_member_spec(data, members) when is_map(data) do

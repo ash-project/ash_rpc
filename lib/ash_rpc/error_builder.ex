@@ -45,15 +45,19 @@ defmodule AshRpc.ErrorBuilder do
 
   Action and parameters:
 
+  - `invalid_request_format`: the request params are not a map (a channel
+    payload such as `"x"`, `[1]` or `null`).
   - `action_not_found` *(hint)*: the `action` param names no entrypoint.
   - `missing_required_parameter` *(hint)*: the `action` param is missing or
     `""`, or `fields` is missing where `AshRpc.run_action/4` needs it (a read,
     or a generic action whose return takes field selection). An empty
     `fields` list is `empty_fields_array`.
-  - `invalid_action_type`: `action` is not a string.
-  - `invalid_tenant_type`: `tenant` is not a string, an integer or an atom.
-    The message asks for a string or an integer: atoms come only from
-    server-side callers.
+  - `invalid_action_type`: `action` is not a string (JSON `true` and `false`
+    included). An atom other than a boolean is taken as a name, from a
+    server-side caller.
+  - `invalid_tenant_type`: `tenant` is not a string, an integer or an atom,
+    or is `true` or `false`. The message asks for a string or an integer:
+    other atoms come only from server-side callers.
   - `invalid_input_format`: `input` is not a map.
   - `unknown_input` *(hint)*: an `input` key is not one of the action's
     client input names, or a nested key is not a client name of its type
@@ -76,18 +80,22 @@ defmodule AshRpc.ErrorBuilder do
   - `unknown_union_field` *(hint)*: the name is not a member of the union.
   - `requires_field_selection` *(hint)*: a relationship, embedded resource,
     union, union member, typed value or calculation with a complex return was
-    requested without a nested field list, or with an empty one.
+    requested without a nested field list, or with an empty one. Inside a
+    typed map, struct or tuple only an embedded resource needs one; other
+    typed fields named bare come back whole.
   - `invalid_field_selection` *(hint)*: a nested field list was given for an
     aggregate with a primitive type, as the `fields` (next to `args`) of a
     calculation with a primitive type, or for an action whose return type is
-    primitive. Also, without the hint: a calculation selected in a value that
-    isn't loaded through (an aggregate's, or a field's of a typed map or
-    struct).
+    primitive. Also, without the hint: a calculation or relationship selected
+    in a value that isn't loaded through (an aggregate's, a field's of a typed map, struct or
+    tuple, or a union member's in a generic action's return).
   - `field_does_not_support_nesting` *(hint)*: a nested specification was
     given directly for a primitive attribute or calculation.
   - `unsupported_field_combination` *(hint)*: a nested specification is not a
     list, for a relationship, an embedded resource or other complex attribute,
-    calculation or aggregate, or a union member.
+    calculation or aggregate, a union member, or a field of a typed value or
+    tuple element that takes a selection (a union also takes a map of
+    members).
   - `duplicate_field`: the same field is requested more than once at one level.
   - `invalid_field_format` *(hint)*: `args` were given inside a typed value,
     tuple or union member, or a calculation that requires arguments was
@@ -519,13 +527,13 @@ defmodule AshRpc.ErrorBuilder do
     )
   end
 
-  # A calculation selected in a value that isn't loaded through (an
+  # A calculation or relationship selected in a value that isn't loaded through (an
   # aggregate's, a typed value field's). Not a drift hint: no generated client
   # offers this selection.
   defp build({:value_calculation_load, field_type, field, path}, ctx) when is_list(path) do
     malformed(
       "invalid_field_selection",
-      "Cannot load calculations of the value of %{field_type} %{field}",
+      "Cannot load calculations or relationships of the value of %{field_type} %{field}",
       "Invalid field selection",
       field_opts(path, field, ctx, %{field_type: format_field_type(field_type)}) ++
         [details: %{suggestion: "Select only attributes of its value"}]
@@ -775,6 +783,16 @@ defmodule AshRpc.ErrorBuilder do
         denied_paths: denied_paths,
         suggestion: "Remove these fields from your request"
       }
+    )
+  end
+
+  defp build({:invalid_request_format, params}, _ctx) do
+    malformed(
+      "invalid_request_format",
+      "Request parameters must be a map",
+      "Invalid request format",
+      vars: %{received: received_params(params)},
+      details: %{expected: "A map of request parameters"}
     )
   end
 
@@ -1316,4 +1334,9 @@ defmodule AshRpc.ErrorBuilder do
 
   defp path_segment(index, _formatter) when is_integer(index), do: index
   defp path_segment(name, formatter), do: client_name(name, formatter)
+
+  # A struct comes only from a server-side caller; its fields stay out of the
+  # response.
+  defp received_params(%module{}), do: "%#{inspect(module)}{}"
+  defp received_params(params), do: inspect(params)
 end

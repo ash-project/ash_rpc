@@ -62,6 +62,46 @@ defmodule AshRpc.RunActionTest do
              AshRpc.run_action(@profile, ctx(), %{})
   end
 
+  # Each manifest/0 call is reported to the calling (test) process, so the
+  # count is per test even with async: true.
+  defmodule CountingProfile do
+    use AshRpc.Profile
+
+    @impl AshRpc.Profile
+    def manifest do
+      send(self(), :manifest_called)
+      AshRpc.Test.ManifestBuilder.manifest()
+    end
+  end
+
+  defmodule CountingUndecoratedProfile do
+    use AshRpc.Profile
+
+    @impl AshRpc.Profile
+    def manifest do
+      send(self(), :manifest_called)
+      AshRpc.Test.ManifestBuilder.generate!([{AshRpc.Test.Post, :read}])
+    end
+  end
+
+  defmodule CountingRaisingProfile do
+    use AshRpc.Profile
+
+    @impl AshRpc.Profile
+    def manifest do
+      send(self(), :manifest_called)
+      raise "CountingRaisingProfile manifest unavailable"
+    end
+  end
+
+  defp manifest_calls(count \\ 0) do
+    receive do
+      :manifest_called -> manifest_calls(count + 1)
+    after
+      0 -> count
+    end
+  end
+
   describe "exceptions raised while handling a request" do
     import ExUnit.CaptureLog
 
@@ -93,6 +133,77 @@ defmodule AshRpc.RunActionTest do
       assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} = response
       assert log =~ "** (RuntimeError) action :not_in_manifest not found on AshRpc.Test.Post"
       assert log =~ "lib/ash_rpc/pipeline.ex"
+    end
+
+    @tag capture_log: true
+    test "the manifest is read once for a request whose handling raises" do
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
+        assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} =
+                 fun.(CountingProfile, ctx(), %{}, entrypoint: @missing_entrypoint)
+
+        assert manifest_calls() == 1
+      end
+    end
+
+    test "the manifest is read once for a request that succeeds or fails" do
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4],
+          params <- [
+            %{"action" => "list_posts", "fields" => ["id"]},
+            %{"action" => "nope"},
+            %{"action" => "create_post", "input" => %{}, "fields" => ["id"]}
+          ] do
+        fun.(CountingProfile, ctx(), params, [])
+        assert manifest_calls() == 1
+      end
+    end
+
+    # The messages are specific to these profiles, so the log check holds
+    # while other async tests log.
+    test "an undecorated manifest raises once, without logging it" do
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
+        log =
+          capture_log(fn ->
+            assert_raise ArgumentError, ~r/CountingUndecoratedProfile/, fn ->
+              fun.(CountingUndecoratedProfile, ctx(), %{"action" => "list_posts"}, [])
+            end
+          end)
+
+        refute log =~ "CountingUndecoratedProfile"
+        assert manifest_calls() == 1
+      end
+    end
+
+    test "an exception from manifest/0 is raised once, without logging it" do
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
+        log =
+          capture_log(fn ->
+            assert_raise RuntimeError, "CountingRaisingProfile manifest unavailable", fn ->
+              fun.(CountingRaisingProfile, ctx(), %{"action" => "list_posts"}, [])
+            end
+          end)
+
+        refute log =~ "CountingRaisingProfile manifest unavailable"
+        assert manifest_calls() == 1
+      end
+    end
+
+    test "an undecorated manifest: option raises without logging it" do
+      manifest = AshRpc.Test.ManifestBuilder.generate!([{AshRpc.Test.Post, :read}])
+
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
+        {result, log} =
+          with_log(fn ->
+            try do
+              fun.(@profile, ctx(), %{"action" => "list_posts"}, manifest: manifest)
+            rescue
+              e in ArgumentError -> {:raised, Exception.message(e)}
+            end
+          end)
+
+        assert {:raised, message} = result
+        assert message =~ "has no custom.ash_rpc decoration"
+        refute log =~ message
+      end
     end
   end
 
@@ -420,6 +531,33 @@ defmodule AshRpc.RunActionTest do
       error
     end
 
+    # A channel payload is any JSON value, and AshRpc.Channel passes it on as
+    # the params.
+    # The exact error proves parsing handled it: an exception would be rescued
+    # (and logged) as unknown_error.
+    test "params that are not a map are invalid_request_format" do
+      for params <- ["x", [1], nil, 5, true, %Date{year: 2026, month: 1, day: 1}] do
+        expected = %{
+          "type" => "invalid_request_format",
+          "message" => "Request parameters must be a map",
+          "shortMessage" => "Invalid request format",
+          # A struct comes only from a server-side caller: its fields stay out.
+          "vars" => %{"received" => if(is_struct(params), do: "%Date{}", else: inspect(params))},
+          "path" => [],
+          "fields" => [],
+          "details" => %{"expected" => "A map of request parameters"}
+        }
+
+        assert parse(params) == {:error, {:invalid_request_format, params}}
+
+        assert %{"success" => false, "errors" => [^expected]} =
+                 AshRpc.run_action(@profile, ctx(), params)
+
+        assert %{"success" => false, "errors" => [^expected]} =
+                 AshRpc.validate_action(@profile, ctx(), params)
+      end
+    end
+
     test "a getBy that is not a map is invalid_get_by" do
       for get_by <- ["alpha", ["alpha"], 5] do
         params = %{"action" => "get_post_by_slug", "getBy" => get_by, "fields" => ["id"]}
@@ -487,7 +625,8 @@ defmodule AshRpc.RunActionTest do
     end
 
     test "an action that is not a string is invalid_action_type" do
-      for action <- [123, ["list_posts"], %{"name" => "list_posts"}] do
+      # JSON booleans decode to atoms, but they are not names.
+      for action <- [123, ["list_posts"], %{"name" => "list_posts"}, true, false] do
         params = %{"action" => action, "fields" => ["id"]}
 
         assert parse(params) == {:error, {:invalid_action_type, action}}

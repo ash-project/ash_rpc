@@ -389,7 +389,8 @@ defmodule AshRpc.CalculationsTest do
 
         assert error == %{
                  "type" => "invalid_field_selection",
-                 "message" => "Cannot load calculations of the value of %{fieldType} %{field}",
+                 "message" =>
+                   "Cannot load calculations or relationships of the value of %{fieldType} %{field}",
                  "shortMessage" => "Invalid field selection",
                  "vars" => %{"field" => "#{field}.rows", "fieldType" => "typed value"},
                  "path" => [field],
@@ -435,36 +436,20 @@ defmodule AshRpc.CalculationsTest do
              }
     end
 
-    test "a plain string selection of the rows is accepted" do
-      assert %{"success" => true, "data" => [row]} =
-               list_projects([%{"report" => ["total", "rows"]}])
-
-      # The rows come back whole: every public attribute (the nested
-      # `detail` too), the private `internal_notes` left out, and the
-      # embedded type's unloaded calculations as nil.
-      blank = %{
-        "adjustedPriority" => nil,
-        "deadline" => nil,
-        "detail" => nil,
-        "displayCategory" => nil,
-        "infoType" => nil,
-        "isUrgent" => nil,
-        "status" => nil
-      }
-
-      assert row == %{
-               "report" => %{
-                 "total" => 2,
-                 "rows" => [
-                   Map.merge(blank, %{"category" => "work", "priorityScore" => 80}),
-                   Map.merge(blank, %{
-                     "category" => "personal",
-                     "priorityScore" => 20,
-                     "detail" => %{"note" => "n", "level" => 1}
-                   })
-                 ]
-               }
-             }
+    # As on a resource, an embedded value named bare needs a selection: its
+    # calculations aren't loaded.
+    test "a plain string selection of the rows is requires_field_selection" do
+      assert %{
+               "success" => false,
+               "errors" => [
+                 %{
+                   "type" => "requires_field_selection",
+                   "vars" => %{"field" => "report.rows", "fieldType" => "Embedded resource"},
+                   "path" => ["report"],
+                   "fields" => ["report.rows"]
+                 }
+               ]
+             } = list_projects([%{"report" => ["total", "rows"]}])
     end
   end
 

@@ -666,7 +666,8 @@ defmodule AshRpc.ErrorBuilderGoldenTest do
         %{
           "details" => %{"suggestion" => "Select only attributes of its value"},
           "fields" => ["firstNoteMeta"],
-          "message" => "Cannot load calculations of the value of %{fieldType} %{field}",
+          "message" =>
+            "Cannot load calculations or relationships of the value of %{fieldType} %{field}",
           "path" => [],
           "shortMessage" => "Invalid field selection",
           "type" => "invalid_field_selection",
@@ -830,6 +831,20 @@ defmodule AshRpc.ErrorBuilderGoldenTest do
           "shortMessage" => "Action not found",
           "type" => "action_not_found",
           "vars" => %{"actionName" => "list_postz"}
+        }
+      ],
+      "success" => false
+    },
+    "invalid_request_format" => %{
+      "errors" => [
+        %{
+          "details" => %{"expected" => "A map of request parameters"},
+          "fields" => [],
+          "message" => "Request parameters must be a map",
+          "path" => [],
+          "shortMessage" => "Invalid request format",
+          "type" => "invalid_request_format",
+          "vars" => %{"received" => "[\"x\"]"}
         }
       ],
       "success" => false

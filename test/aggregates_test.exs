@@ -339,7 +339,8 @@ defmodule AshRpc.AggregatesTest do
 
         assert error == %{
                  "type" => "invalid_field_selection",
-                 "message" => "Cannot load calculations of the value of %{fieldType} %{field}",
+                 "message" =>
+                   "Cannot load calculations or relationships of the value of %{fieldType} %{field}",
                  "shortMessage" => "Invalid field selection",
                  "vars" => %{"field" => "firstNoteMeta", "fieldType" => "aggregate"},
                  "path" => [],
@@ -373,7 +374,8 @@ defmodule AshRpc.AggregatesTest do
 
       assert error == %{
                "type" => "invalid_field_selection",
-               "message" => "Cannot load calculations of the value of %{fieldType} %{field}",
+               "message" =>
+                 "Cannot load calculations or relationships of the value of %{fieldType} %{field}",
                "shortMessage" => "Invalid field selection",
                "vars" => %{"field" => "firstNoteAuthorInfo", "fieldType" => "aggregate"},
                "path" => [],

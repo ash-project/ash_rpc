@@ -119,6 +119,26 @@ defmodule AshRpc.Test.Catalog do
       end
     end
 
+    # An embedded resource in a union member and in a tuple element: the
+    # pipeline loads a generic action's return only when it is a resource,
+    # so a calculation selected in either is invalid_field_selection.
+    action :settings_payload, :union do
+      constraints types: [
+                    settings: [type: PostSettings],
+                    text: [type: :string],
+                    post: [type: :struct, constraints: [instance_of: AshRpc.Test.Post]]
+                  ]
+
+      run fn _input, _context ->
+        {:ok, %Ash.Union{type: :settings, value: %PostSettings{theme_name: "dark"}}}
+      end
+    end
+
+    action :labelled_settings, :tuple do
+      constraints fields: [label: [type: :string], settings: [type: PostSettings]]
+      run fn _input, _context -> {:ok, {"main", %PostSettings{theme_name: "dark"}}} end
+    end
+
     action :assign, :map do
       constraints fields: [
                     assignee_id: [type: :uuid],

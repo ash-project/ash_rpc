@@ -30,6 +30,18 @@ defmodule AshRpc.ValueFormatterTest do
              ValueFormatter.format(%{theme_name: "x"}, AshRpc.Test.PostSettings, [], :output, rt)
   end
 
+  # Strict exposure applies to field selection only: formatting a whole
+  # record emits what the caller loaded (documented on `ValueFormatter`).
+  test "output: a whole record emits a loaded relationship to an unexposed resource",
+       %{runtime: rt} do
+    post = Ash.create!(AshRpc.Test.Post, %{title: "Formatted"})
+    Ash.create!(AshRpc.Test.Secret, %{code: "s3cret", post_id: post.id})
+    post = Ash.load!(post, [:secrets])
+
+    assert %{"secrets" => [%{"code" => "s3cret"}]} =
+             ValueFormatter.format(post, AshRpc.Test.Post, [], :output, rt)
+  end
+
   test "output: a custom type still :unknown at runtime passes through unchanged", %{runtime: rt} do
     # Decoration rejects undeclared map-like custom types on the wire, so the
     # runtime leaves such a value as produced: no stringified or formatted keys.
@@ -141,8 +153,12 @@ defmodule AshRpc.ValueFormatterTest do
              ) == {:ok, [%{display_name: "one"}, %{is_public?: true}]}
     end
 
-    test "formats a union member under its client key", %{rt: rt, widget: widget} do
-      assert {:ok, %{attachments: [%{filename: "a", mime_type: "x"}]}} =
+    test "a union value is an %Ash.Union{} of the member its client key names", %{
+      rt: rt,
+      widget: widget
+    } do
+      assert {:ok,
+              %{attachments: [%Ash.Union{type: :file, value: %{filename: "a", mime_type: "x"}}]}} =
                ValueFormatter.format_input(
                  %{"attachments" => [%{"file" => %{"filename" => "a", "mimeType" => "x"}}]},
                  widget,
