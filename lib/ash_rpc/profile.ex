@@ -24,17 +24,21 @@ defmodule AshRpc.Profile do
   A module that only declares `@behaviour AshRpc.Profile` must define all six.
 
   `error_handler/1` and `show_raised_errors?/1` receive the entrypoint's
-  domain for errors from running or validating the action. They receive `nil`
-  for errors found while parsing the request, for exceptions that escape the
-  request's handling to `AshRpc.run_action/4` or `AshRpc.validate_action/4`,
-  and for `AshRpc.error_response/3`. An exception raised while
-  `validate_action/4` builds the query or changeset is reported with the
-  entrypoint's domain.
+  domain for errors from running or validating the action, including the
+  errors found inside a `filter` or `sort` value, which surface when the
+  action runs. An exception raised while `validate_action/4` builds the query
+  or changeset is also reported with the entrypoint's domain. They receive
+  `nil` for exceptions that escape the request's handling to
+  `AshRpc.run_action/4` or `AshRpc.validate_action/4`, and for
+  `AshRpc.error_response/3`. The other errors found while parsing the request
+  never reach a handler (see `AshRpc.ErrorHandler`).
   """
 
   @doc """
   The decorated manifest. It is called once per request, so a hand-written
-  one should return a manifest built ahead of time.
+  one should return a manifest built ahead of time. An exception it raises
+  propagates from `AshRpc.run_action/4` and `AshRpc.validate_action/4`
+  instead of becoming a wire error.
   """
   @callback manifest() :: Ash.Info.Manifest.t()
 

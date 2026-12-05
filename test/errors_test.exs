@@ -5,6 +5,8 @@
 defmodule AshRpc.ErrorsTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias AshRpc.{Errors, Runtime}
 
   # Splode errors with a class survive Ash.Error.to_error_class/1 unwrapped;
@@ -127,6 +129,28 @@ defmodule AshRpc.ErrorsTest do
 
   defmodule DroppingResource do
     def handle_rpc_error(_error, _context), do: nil
+  end
+
+  defmodule WrappingResource do
+    def handle_rpc_error(error, _context), do: {:wrapped_by_resource, error}
+  end
+
+  defmodule RaisingResource do
+    def handle_rpc_error(_error, _context), do: raise("resource handler crashed")
+  end
+
+  defmodule WrappingProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def error_handler(_domain), do: {__MODULE__, :wrap, []}
+    def wrap(error, _context), do: {:ok, error}
+  end
+
+  defmodule StructReturningProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def error_handler(_domain), do: {__MODULE__, :wrap, []}
+    def wrap(_error, _context), do: Date.utc_today()
   end
 
   defmodule RedactingProfile do
@@ -441,6 +465,78 @@ defmodule AshRpc.ErrorsTest do
       [response] = handle(AshRpc.Test.ThrowingHandlerProfile, secret_error())
 
       assert_fails_closed(response)
+    end
+
+    test "a handler that returns neither a map nor nil fails closed and logs the return" do
+      {[response], log} =
+        with_log(fn -> handle(WrappingProfile, secret_error()) end)
+
+      assert_fails_closed(response)
+      assert log =~ "Error handler failed"
+      assert log =~ "Error ID: #{response.error_id}"
+      assert log =~ "Failure: returned {:ok, %{"
+    end
+
+    test "a handler that returns a struct fails closed: a struct is not an error map" do
+      {[response], log} =
+        with_log(fn -> handle(StructReturningProfile, secret_error()) end)
+
+      assert_fails_closed(response)
+      assert log =~ "Failure: returned ~D["
+    end
+
+    test "a resource handler that returns neither a map nor nil fails closed, skipping the profile handler" do
+      {[response], log} =
+        with_log(fn ->
+          Errors.to_errors(
+            Runtime.new(NotifyingProfile),
+            secret_error(),
+            AshRpc.Test.Domain,
+            WrappingResource
+          )
+        end)
+
+      assert_fails_closed(response)
+      assert log =~ "Failure: returned {:wrapped_by_resource, %{"
+      refute_received {:profile_handler_called, _}
+    end
+
+    @tag capture_log: true
+    test "a resource handler that raises fails closed, skipping the profile handler" do
+      [response] =
+        Errors.to_errors(
+          Runtime.new(NotifyingProfile),
+          secret_error(),
+          AshRpc.Test.Domain,
+          RaisingResource
+        )
+
+      assert_fails_closed(response)
+      refute_received {:profile_handler_called, _}
+    end
+
+    @tag capture_log: true
+    test "a handler returning neither a map nor nil fails closed on the wire, as JSON" do
+      params = %{"action" => "create_post", "input" => %{}, "fields" => ["id"]}
+
+      response = AshRpc.run_action(WrappingProfile, %AshRpc.Context{}, params)
+
+      assert {:ok, _} = Jason.encode(response)
+      assert %{"success" => false, "errors" => [_ | _] = errors} = response
+
+      for error <- errors do
+        assert %{"type" => "internal_error", "errorId" => error_id} = error
+        assert is_binary(error_id)
+        refute inspect(error) =~ "is required"
+      end
+
+      conn =
+        :post
+        |> Plug.Test.conn("/rpc", params)
+        |> AshRpc.Plug.run(WrappingProfile)
+
+      assert conn.status == 200
+      assert %{"success" => false} = Jason.decode!(conn.resp_body)
     end
 
     @tag capture_log: true

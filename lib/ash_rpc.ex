@@ -74,7 +74,9 @@ defmodule AshRpc do
   shown.
 
   Raises `ArgumentError` when the manifest has no `custom.ash_rpc`
-  decoration, and re-raises an exception from `profile.manifest()`.
+  decoration, and lets an exception from `profile.manifest()` through. Neither
+  is logged or rescued. `profile.manifest()` is called once per request,
+  failures included.
 
       AshRpc.run_action(
         MyApp.RpcProfile,
@@ -87,21 +89,21 @@ defmodule AshRpc do
   def run_action(profile, source, params, opts \\ []) do
     runtime = Runtime.new(profile, opts)
 
-    case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
-      {:ok, request} ->
-        with {:ok, ash_result} <- Pipeline.execute_ash_action(request),
-             {:ok, processed} <- Pipeline.process_result(ash_result, request) do
-          Pipeline.format_output(%{success: true, data: processed}, request)
-        else
-          {:error, reason} ->
-            Pipeline.error_response(runtime, reason, Pipeline.error_scope(request))
-        end
+    rescuing(runtime, fn ->
+      case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
+        {:ok, request} ->
+          with {:ok, ash_result} <- Pipeline.execute_ash_action(request),
+               {:ok, processed} <- Pipeline.process_result(ash_result, request) do
+            Pipeline.format_output(%{success: true, data: processed}, request)
+          else
+            {:error, reason} ->
+              Pipeline.error_response(runtime, reason, Pipeline.error_scope(request))
+          end
 
-      {:error, reason} ->
-        parse_error_response(runtime, reason, params, opts)
-    end
-  rescue
-    e -> rescued_response(profile, e, __STACKTRACE__, opts)
+        {:error, reason} ->
+          parse_error_response(runtime, reason, params, opts)
+      end
+    end)
   end
 
   @doc """
@@ -144,15 +146,15 @@ defmodule AshRpc do
     runtime = Runtime.new(profile, opts)
     opts = Keyword.put(opts, :validation_mode?, true)
 
-    case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
-      {:ok, request} ->
-        request |> Validation.validate() |> Pipeline.format_output(request)
+    rescuing(runtime, fn ->
+      case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
+        {:ok, request} ->
+          request |> Validation.validate() |> Pipeline.format_output(request)
 
-      {:error, reason} ->
-        parse_error_response(runtime, reason, params, opts)
-    end
-  rescue
-    e -> rescued_response(profile, e, __STACKTRACE__, opts)
+        {:error, reason} ->
+          parse_error_response(runtime, reason, params, opts)
+      end
+    end)
   end
 
   @doc """
@@ -198,8 +200,14 @@ defmodule AshRpc do
     do:
       Pipeline.error_response(runtime, reason, Pipeline.parse_error_scope(runtime, params, opts))
 
-  defp rescued_response(profile, exception, stacktrace, opts) do
-    Logger.error(Exception.format(:error, exception, stacktrace))
-    error_response(profile, exception, opts)
+  # The runtime is built before this, so a broken manifest raises from the
+  # caller unlogged, and the error response reuses it: `manifest/0` runs once
+  # per request.
+  defp rescuing(runtime, fun) do
+    fun.()
+  rescue
+    e ->
+      Logger.error(Exception.format(:error, e, __STACKTRACE__))
+      Pipeline.error_response(runtime, e, nil)
   end
 end

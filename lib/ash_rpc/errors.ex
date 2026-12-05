@@ -55,9 +55,11 @@ defmodule AshRpc.Errors do
   #    `Ash.CiString` the string `"#Module<>"`.
   #
   # Handlers therefore see internal names. A handler returning `nil` drops the
-  # error and later handlers are skipped. A handler that raises or throws
-  # fails closed: the error becomes `internal_error` with an `error_id`, never
-  # the unhandled error.
+  # error and later handlers are skipped. A handler that raises, throws or
+  # returns anything but a map or `nil` fails closed: the error becomes
+  # `internal_error` with an `error_id`, never the unhandled error, the
+  # failure (or the return) is logged under that id, and later handlers are
+  # skipped.
   @spec to_errors(AshRpc.Runtime.t(), term(), atom() | nil, atom() | nil, atom() | nil, map()) ::
           list(map())
   def to_errors(runtime, errors, domain \\ nil, resource \\ nil, action \\ nil, context \\ %{})
@@ -135,8 +137,9 @@ defmodule AshRpc.Errors do
     |> Enum.reject(&is_nil/1)
     |> Enum.reduce_while(transformed_error, fn handler, error ->
       case apply_error_handler(handler, error, context) do
-        nil -> {:halt, nil}
-        handled -> {:cont, handled}
+        {:ok, nil} -> {:halt, nil}
+        {:ok, handled} -> {:cont, handled}
+        {:failed, internal_error} -> {:halt, internal_error}
       end
     end)
   end
@@ -190,8 +193,16 @@ defmodule AshRpc.Errors do
     end
   end
 
-  defp apply_error_handler({module, function, args}, error, context) do
-    apply(module, function, [error, context | args])
+  # `{:ok, map | nil}`, or `{:failed, internal_error}` when the handler raises,
+  # throws or returns anything else; a failure skips the later handlers.
+  defp apply_error_handler({module, function, args} = handler, error, context) do
+    case apply(module, function, [error, context | args]) do
+      result when (is_map(result) and not is_struct(result)) or is_nil(result) ->
+        {:ok, result}
+
+      other ->
+        handler_failure("returned #{inspect(other)}", nil, handler, error)
+    end
   rescue
     e ->
       handler_failure(inspect(e), __STACKTRACE__, {module, function, args}, error)
@@ -208,6 +219,8 @@ defmodule AshRpc.Errors do
   # Error handlers are the application's hook for redacting or suppressing errors
   # before they reach the client, so a handler that fails must fail closed - never
   # fall back to the unredacted error it was supposed to sanitize.
+  # A handler returning neither a map nor `nil` fails the same way: its return
+  # is logged, never sent. `stacktrace` is `nil` then.
   defp handler_failure(reason, stacktrace, handler, error) do
     uuid = Ash.UUID.generate()
 
@@ -217,10 +230,10 @@ defmodule AshRpc.Errors do
     Handler: #{inspect(handler)}
     Failure: #{reason}
     Original error: #{inspect(error)}
-    #{Exception.format_stacktrace(stacktrace)}
+    #{if stacktrace, do: Exception.format_stacktrace(stacktrace)}
     """)
 
-    generic_internal_error(uuid, [])
+    {:failed, generic_internal_error(uuid, [])}
   end
 
   defp generic_internal_error(uuid, path) do

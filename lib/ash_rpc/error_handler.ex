@@ -27,8 +27,9 @@ defmodule AshRpc.ErrorHandler do
   it returns.
   Returning `nil` drops the error, and no later handler sees it.
 
-  A handler that raises or throws fails closed: the client gets an
-  `internal_error` with an `errorId` instead of the error, and the failure is
+  A handler that raises, throws or returns anything but a map or `nil` (a
+  struct counts as anything else) fails closed: the client gets an `internal_error` with an `errorId` instead of the
+  error, no later handler sees it, and the failure (or the returned value) is
   logged with that id.
 
   ## The error
@@ -44,9 +45,9 @@ defmodule AshRpc.ErrorHandler do
 
   The context passed to `handle_error/2` is the request's Ash context map
   (`%AshRpc.Context{}.context`: the `Ash.PlugHelpers` context on a conn, or
-  the `ash_context` socket assign). Errors found while parsing the request,
-  exceptions that escape to `AshRpc.run_action/4` or
-  `AshRpc.validate_action/4`, and `AshRpc.error_response/3` get `%{}`.
+  the `ash_context` socket assign); the errors found inside a `filter` or
+  `sort` value get it too. Exceptions that escape to `AshRpc.run_action/4` or
+  `AshRpc.validate_action/4`, and `AshRpc.error_response/3`, get `%{}`.
 
   The domain is not part of the context: the profile picks a handler per
   domain through `error_handler/1`.
