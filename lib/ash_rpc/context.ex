@@ -15,10 +15,11 @@ defmodule AshRpc.Context do
   (the default) for one built by hand.
 
   A `tenant` request param overrides this tenant on every transport. A param
-  that isn't a string, integer or atom is rejected (`invalid_tenant_type`); a
-  string, integer or atom goes to Ash unchecked, so an invalid or unauthorized
-  tenant surfaces as a normal Ash or policy error. The transport's own tenant
-  isn't checked.
+  that isn't a string, an integer or an atom, or is `true` or `false` (JSON
+  booleans), is rejected (`invalid_tenant_type`). A string, an integer or
+  another atom (from a server-side caller) goes to Ash unchecked, so an
+  invalid or unauthorized tenant surfaces as a normal Ash or policy error.
+  The transport's own tenant isn't checked.
 
   `from_conn/1`, `from_socket/1` and the conn and socket clauses of
   `from_source/1` exist only when plug or phoenix is a dependency.

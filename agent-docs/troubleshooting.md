@@ -89,7 +89,10 @@ it to `@exposed` in `test/support/mapping_source.ex` (never `Secret`).
 
 **Cause:** the field returns something with its own fields (an embedded
 resource, a typed map or struct, a declared custom type, a union, or a
-resource-returning calculation) and was requested by bare name.
+resource-returning calculation) and was requested by bare name. Inside a
+typed map, struct or tuple, a bare typed field comes back whole, except an
+embedded resource (`test/typed_field_selection_test.exs` "an embedded
+resource named bare in a typed map or tuple").
 `vars.fieldType` names the kind in client wording (`Relationship`,
 `Embedded resource`, `Typed value`, `Tuple`, `Union`, `Union member`,
 `Calculation`; `test/field_selector_test.exs` "field type wording").
@@ -133,8 +136,17 @@ load, so the entrypoint's load restrictions apply to it
 (`test/load_restrictions_test.exs` "an embedded resource calculation is a
 load").
 
+A calculation or relationship selected in a value Ash doesn't load through
+(inside a typed map, struct or tuple field, or a union member of a generic
+action's return, embedded or resource) is `invalid_field_selection`
+(`test/keyword_tuple_test.exs`, `test/union_output_test.exs` "a calculation of
+an embedded member is invalid_field_selection", "a relationship of a resource
+member is invalid_field_selection").
+
 **Fix:** select the embedded fields explicitly. If a calculation inside it is
 rejected with `load_not_allowed`, adjust the entrypoint's `load_restrictions`.
+Where it is `invalid_field_selection`, select only its attributes, or return a
+resource from the action.
 
 ## Union Input
 
@@ -192,8 +204,12 @@ exception is the mapping source's `type_field_names/1` fallback for types). Insp
    serves the old names until its manifest module recompiles. In this suite,
    `ManifestBuilder.manifest/0` is cached in `:persistent_term`; use
    `build/1` for a variant.
-4. **The resource isn't exposed.** Unexposed resources carry no names and
-   aren't reachable at all (see `unknown_field` above).
+4. **The resource isn't exposed.** A relationship to an unexposed resource
+   isn't reachable at all (see `unknown_field` above). Unexposed embedded
+   resources, and unexposed resources an entrypoint takes as a struct input,
+   are still decorated, but under formatter-only names: `field_names/1`
+   overrides don't apply to them, and they carry `exposed: false`
+   (`AshRpc.Manifest.Custom.exposed?/1`).
 
 Nested relationships use the related resource's names
 (`test/field_name_translation_test.exs`).
@@ -203,19 +219,24 @@ Nested relationships use the related resource's names
 See [action metadata](features/action-metadata.md).
 
 1. **Not exposed.** Only fields in the entrypoint's `exposed_metadata_fields`
-   are returned; anything else requested is silently dropped
-   (`test/action_metadata_test.exs` "requested fields that are not exposed are
-   silently dropped", "an entrypoint exposing no metadata drops every requested
-   field").
+   are returned. Requesting any other field fails the request with
+   `unknown_metadata_fields`, whose `details.allowedFields` lists the exposed
+   client names (`test/action_metadata_test.exs` "requested fields that are
+   not exposed are rejected", "an entrypoint exposing no metadata rejects
+   every requested field").
 2. **Not requested on a read.** Read actions merge metadata into each record
-   only for fields named in `metadataFields`; with no param, none is merged
-   ("no metadataFields param merges no metadata").
+   only for fields named in `metadataFields`; with no param, or with `[]`,
+   none is merged ("no metadataFields param merges no metadata", "an empty
+   metadataFields list is not an error").
 3. **Looking in the wrong place.** Create, update and destroy return every
    exposed field under a top-level `metadata` key, not inside the record
    ("create returns every exposed field under a top-level metadata key").
-4. **Mapped name.** Output uses `metadata_field_names` (`meta_1` → `meta1`),
-   even when the request used the original name ("original names are accepted
-   in requests but output stays mapped").
+   With `metadataFields: []` they return no `metadata` key at all ("an empty
+   metadataFields list returns no metadata key").
+4. **Mapped name.** Requests and output both use the client names from
+   `metadata_field_names` (`meta_1` → `meta1`). An internal name such as
+   `meta_1` is `unknown_metadata_fields` ("internal names are not client
+   names and are rejected", "a non-client metadata name is rejected").
 5. **The action never sets it.** The value comes from the Ash action itself
    (see `test/support/changes.ex`).
 

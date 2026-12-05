@@ -16,8 +16,11 @@ defmodule AshRpc.Introspection do
 
   Shape comes from manifest structs (`%Ash.Info.Manifest.Action{}`,
   `%Ash.Info.Manifest.Type{}`, `%Ash.Info.Manifest.Field{}`) and from the
-  lookups of a decorated manifest (`t:type_lookups/0`; an `%AshRpc.Runtime{}`
-  qualifies).
+  lookups of a decorated manifest. Most helpers take a map of lookups
+  (`t:type_lookups/0`, or `:action_lookup` for `get_action!/3`), which an
+  `%AshRpc.Runtime{}` qualifies as. `compute_return_classification/2`,
+  `named_type_definition/2` and `untyped_data_type?/2` take the bare type
+  lookup instead (`runtime.type_lookup`, or `AshRpc.Manifest.type_lookup/1`).
 
     * Actions: `get_action!/3` (which documents the action shape) and
       `compute_return_classification/2`.
@@ -999,8 +1002,13 @@ defmodule AshRpc.Introspection do
   data is sent exactly as the action produced it. Other `:term`-kind types
   (`Ash.Type.Vector`, a NewType over `:term`, …) are typed: the manifest gives
   their module, not their subtype.
+
+  `type_lookup` is the bare type lookup (`runtime.type_lookup`), not a
+  runtime: given a runtime, named types resolve through
+  `named_type_definition/2`'s undecorated fallback.
   """
-  @spec untyped_data_type?(Ash.Info.Manifest.Type.t() | nil, map()) :: boolean()
+  @spec untyped_data_type?(Ash.Info.Manifest.Type.t() | nil, Ash.Info.Manifest.type_lookup()) ::
+          boolean()
   def untyped_data_type?(%Ash.Info.Manifest.Type{kind: :array, item_type: item}, type_lookup),
     do: untyped_data_type?(item, type_lookup)
 
@@ -1026,7 +1034,13 @@ defmodule AshRpc.Introspection do
   `kind: :unknown`. A definition from the fallback is undecorated (no
   `custom.ash_rpc`, so no client names and never a declared custom type), and
   named types nested in it stay `:type_ref`s.
+
+  `type_lookup` is the bare type lookup (`runtime.type_lookup`), not a
+  runtime: a runtime finds nothing in it, so every module takes the
+  undecorated fallback.
   """
+  @spec named_type_definition(Ash.Info.Manifest.type_lookup(), module()) ::
+          Ash.Info.Manifest.Type.t()
   def named_type_definition(type_lookup, module) do
     Ash.Info.Manifest.get_type(type_lookup, module) ||
       Ash.Info.Manifest.Generator.TypeResolver.resolve_definition(module)

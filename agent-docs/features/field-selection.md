@@ -147,9 +147,9 @@ Asserted in `test/calculations_test.exs`:
 | `invalid_calculation_args` | `args` that are not a map, `args` on a calculation that takes none, an `args` key the calculation doesn't define, or a calculation with arguments sent without `args` | calculations_test "args on a calculation that takes none", "an args key the calculation doesn't define is invalid_calculation_args", "missing args on a calculation that takes arguments" |
 | `invalid_field_format` | A calculation with arguments requested as a bare name (internal reason `calculation_requires_args`) | calculations_test "calculation_requires_args: a calculation with arguments requested as a bare name" |
 | `unknown_input` | A key in a structured calculation argument value that isn't a client name of its type (`path` runs through the calculation, `args` and the argument) | calculations_test "structured calculation arguments" describe |
-| `invalid_field_selection` | A `fields` key on a scalar calculation, a nested selection on a primitive aggregate, or a calculation selected in a value Ash can't load through (an aggregate's, a typed value's) | calculations_test "invalid_field_selection: a fields key on a scalar calculation"; aggregates_test "nested selection on a primitive aggregate is invalid_field_selection", "a calculation of an aggregate's value is invalid_field_selection"; calculations_test "a calculation of a row is invalid_field_selection, with or without args" |
+| `invalid_field_selection` | A `fields` key on a scalar calculation, a nested selection on a primitive aggregate, or a calculation or relationship selected in a value Ash can't load through (an aggregate's, a typed value's or tuple's, a union member's in a generic action's return) | calculations_test "invalid_field_selection: a fields key on a scalar calculation"; aggregates_test "nested selection on a primitive aggregate is invalid_field_selection", "a calculation of an aggregate's value is invalid_field_selection"; calculations_test "a calculation of a row is invalid_field_selection, with or without args" |
 | `field_does_not_support_nesting` | A nested list on a scalar calculation or attribute | calculations_test "field_does_not_support_nesting: nested fields on a scalar calculation" |
-| `unknown_field` | No such field on the resource or in a nested selection (`path` names the parent) | calculations_test "an unknown calculation name", "an unknown field inside a calculation's selection"; aggregates_test "an unknown aggregate is unknown_field, bare or with nested fields" |
+| `unknown_field` | No such field on the resource or in a nested selection (`path` names the parent). A key that is neither a string nor an atom (an integer, a list, a map, from a `run_action/4` caller) is one too, named by its `inspect/1` form (`"1"`, `"%{}"`) | calculations_test "an unknown calculation name", "an unknown field inside a calculation's selection"; aggregates_test "an unknown aggregate is unknown_field, bare or with nested fields"; field_selector_test "from Elixir" ("… is unknown_field") |
 | `unknown_map_field` | Unknown key in a typed map without field-name overrides | calculations_test "unknown_map_field: an unknown key in a typed-map return" |
 | `duplicate_field` | The same name twice at one level (string names are resolved to internal names first, so `"isActive"` and `:is_active?` collide) | calculations_test "duplicate_field: the same calculation requested twice with different args" |
 
@@ -229,6 +229,9 @@ Behaviour, all asserted in `test/nested_query_opts_test.exs`:
   action ("an offset-only relationship pages with its own read action").
 - An envelope without `page` keeps the plain array ("filter, sort and limit
   without page keep the plain array shape"), and works on a create result.
+  A filter or sort error in it refuses a create, update, destroy or generic
+  action before it runs, with the error a read gets (see
+  [pipeline.md](pipeline.md), stage 2).
 - many_to_many works through the join resource (`Post.tags` via
   `AshRpc.Test.PostTag`; the "many_to_many envelopes" describe).
 - Nested filter and sort obey the entrypoint flags: `list_posts_no_filter` /
@@ -248,8 +251,15 @@ here; see [pipeline](pipeline.md).
 
 - Every requested name must resolve. There is no silent drop: unknown names are
   `unknown_field` / `unknown_map_field`, duplicates are `duplicate_field`, and
-  anything that needs a selection and doesn't get one is
-  `requires_field_selection`.
+  a resource field, union or typed value that needs a selection and doesn't
+  get one is `requires_field_selection`. Inside a typed map, struct or tuple, a
+  bare typed sub-field is taken whole (`test/custom_type_fields_test.exs` "a
+  bare typed field inside it comes back whole …"), except an embedded
+  resource, which is `requires_field_selection` as on a resource.
+- A calculation selected where Ash can't load it is `invalid_field_selection`,
+  never missing from the result: in an aggregate's value, in a typed map's,
+  struct's or tuple's field, or in a union member of a generic action's return
+  that isn't a resource (the pipeline loads only a resource return).
 - Strict exposure: selecting through a relationship whose destination the
   mapping source doesn't expose is `unknown_field`, both for plain nested lists
   and for envelopes. `Post.secret` points at `AshRpc.Test.Secret`, which is
@@ -272,7 +282,11 @@ embedded resource calculation is a load"), and the wire result is
 (`test/typed_field_selection_test.exs` "nested fields select attributes and
 load calculations"). A bare `"settings"` is `requires_field_selection` with
 `vars.fieldType` `Embedded resource` ("a bare embedded field is
-requires_field_selection").
+requires_field_selection"). The same goes for an embedded resource named bare
+(or with `[]`) as a field of a typed map, struct or tuple
+(`catalog_digest` `["settingsRows"]`, `catalog_labelled_settings`,
+`Place.labelled_settings`; "an embedded resource named bare in a typed map or
+tuple"): its calculations aren't loaded there.
 
 Typed values need an explicit selection:
 
@@ -291,7 +305,11 @@ Typed values need an explicit selection:
   selection is a `{field, nested_template}` entry without an index, so
   extraction takes element positions from the type's `element_types`, not
   the template (`test/keyword_tuple_test.exs` "selection nested into a tuple
-  element", the `place_labelled_points` action).
+  element", the `place_labelled_points` action). Ash can't load through a
+  tuple, so a calculation selected in an element's embedded value is
+  `invalid_field_selection` (`vars.fieldType` `typed value`), on a read's
+  tuple attribute as in a generic return ("a calculation in a tuple element's
+  embedded value").
 - Declared custom type (a custom `use Ash.Type` with fields from the mapping
   source, see [decoration](decoration.md#declared-custom-types)): a typed map
   through its `:type_ref`. `%{"palette" => ["primary", "accentColor"]}` on
@@ -301,7 +319,8 @@ Typed values need an explicit selection:
   `test/custom_type_fields_test.exs`, which also covers arrays, union members,
   calculations and `first` aggregates of one).
 - Templates key nested typed fields by internal name (the `payload` union's
-  `stats` member → `[stats: [:word_count_1]]`; tuple `location` → `[lat: []]`).
+  `stats` member → `[stats: [:word_count_1]]`). A tuple element is
+  `%{index:, field_name:}` (tuple `location` → `[%{index: 0, field_name: :lat}]`).
 - An empty selection on a typed return is `requires_field_selection` from
   `RequestedFieldsProcessor.process/5`: pathless at the top level, naming the
   field when nested (`[%{"byKind" => []}]`). On the wire a top-level
@@ -309,6 +328,16 @@ Typed values need an explicit selection:
   `fields` is `missing_required_parameter`.
 - Query options on a typed struct, typed map, tuple or union field are
   `invalid_query_opts`, never a crash.
+- A nested selection that is not a list (a map, JSON `null`, a string, a number) for
+  a union attribute, a field of a typed map, struct or declared custom type,
+  or a tuple element whose type takes a selection, is
+  `unsupported_field_combination`, as for a resource field. `vars.fieldType`
+  is the selected type's kind (`union`, `typed value`, `embedded resource`,
+  `tuple`), checked by `require_list_selection!/3` in each type's handler.
+  A union also takes a map of members. Each entry of a multi-key map
+  (`[%{"start" => ["x"], "finish" => ["y"]}]`) is selected as its own
+  one-key map, in a tuple as in a typed map (`test/typed_field_selection_test.exs`
+  "a nested selection that is not a list").
 
 See `test/typed_field_selection_test.exs`: "sanity: typed returns select
 fields", the "query options on typed fields are rejected, not crashed on" and
@@ -339,6 +368,14 @@ takes a nested list:
 - A generic action returning a union (`payload`) with `fields: []` or no
   `fields` is `requires_field_selection` with `vars.fieldType` `Union` and no
   `fields` ("an empty or missing selection is requires_field_selection").
+- In a generic action's union return, a calculation or relationship selected
+  in a member's value (embedded or resource) is `invalid_field_selection`
+  (`vars.fieldType` `union member`): the pipeline loads a generic action's
+  return only when it is a resource ("a calculation of an embedded member is
+  invalid_field_selection", "a relationship of a resource member is
+  invalid_field_selection", `catalog_settings_payload`). On a read the member
+  calculation is loaded. `FieldSelector` tracks this with `ctx.loads_carried?`,
+  set when selection enters a resource.
 - `ResultProcessor.extract_union_value/4` returns `%{member => value}` for the
   active member, and `nil` when the active member wasn't requested. In arrays,
   items whose member wasn't requested are dropped and items that were `nil` are
@@ -415,10 +452,14 @@ exclusive by construction: it is a single tagged tuple. Trees use keyword
 syntax: `[:author]`, `[comments: [:post]]`.
 
 - Decoration raises `ArgumentError` for a wire entrypoint whose
-  `load_restrictions` is anything else (a misspelled tag, a non-atom entry):
-  `normalize/1` would read it as `:none` or drop the entry
+  `load_restrictions` is anything else (a misspelled tag, a non-atom entry, an
+  improper list): `normalize/1` would read it as `:none` or drop the entry
   (`test/manifest/decorator_test.exs` "a malformed load_restrictions raises,
-  naming the entrypoint").
+  naming the entrypoint"). It raises too for an empty nested tree
+  (`[comments: []]`), which `normalize/1` reads as no entry under `:deny` and
+  as forbidding `comments` under `:allow`; `:comments` restricts the field
+  itself ("an empty nested load tree raises, naming the entrypoint and the
+  field").
 - `AshRpc.LoadRestrictions.normalize/1` runs once in `parse_request` and turns
   the tree into path lists (`[comments: [:post]]` → `[[:comments, :post]]`).
 - `FieldSelector` calls `LoadRestrictions.check!/2` with `path ++ [name]` at

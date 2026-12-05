@@ -102,7 +102,10 @@ name, never over a value key. Asserted by `test/declared_output_test.exs`.
 Result extraction hands `format/5` plain maps and strings. Values formatted
 without it (action metadata, values an extension formats itself) can still
 hold Elixir structs, so `:output` formatting gives them the extracted wire
-shape:
+shape. Strict exposure doesn't apply on this path: a whole record emits every
+loaded relationship, including ones to resources the mapping source doesn't
+expose (a loaded `Post.secrets` is emitted), so the caller loads only what
+the client may see:
 
 - At a typed scalar position, a `DateTime`, `Date`, `Time`, `NaiveDateTime`,
   `Duration`, `Decimal` or `Ash.CiString` goes through
@@ -195,6 +198,8 @@ unchanged.
   is `value` itself), `["history", 1]` deeper. For example
   `{:error, [{:invalid_union_input, :not_a_map, ["attachments", 0]}]}`. Unlike
   `InputFormatter`, there is no top-level action key to prepend.
+- A union value comes back as `%Ash.Union{type: member, value: formatted}`
+  for the member its key names (see [Union input](#union-input)).
 - The function never throws; `{:unknown_nested_input, …}` stays internal.
 
 Covered by `test/value_formatter_test.exs` `describe "format_input/3"`.
@@ -268,14 +273,24 @@ Arrays of unions wrap each element the same way.
 
 1. **Tag first.** If a member declares `tag` / `tag_value` and the map contains
    that tag key with that value, the member is chosen. The "exactly one member
-   key" check does not run on this path. On input the tag is injected back into
-   the formatted member value. The tag key is matched with
-   `ClientNames.type_field/3`, or `resource_field/3` for an embedded-resource
-   member (`test/union_output_test.exs` "tagged member input").
+   key" check does not run on this path, but the chosen member's key must be
+   there: a tag without it is the no-member-key error (`test/union_input_test.exs`
+   "a tag without the member key is rejected and collected with other errors").
+   On input the tag is injected back into the formatted member value. The tag
+   key is matched with `ClientNames.type_field/3`, or `resource_field/3` for an
+   embedded-resource member (`test/union_output_test.exs` "tagged member input").
 2. **Member key.** Otherwise each map key is looked up with
    `ClientNames.union_member/3` (the union's `client_member_names`). Exactly one
    must match; a non-client casing is not a member
    (`test/union_input_test.exs` "a member key in a non-client casing is not a member").
+
+**The member is kept.** The formatted value goes to Ash as
+`%Ash.Union{type: member, value: formatted}`, in action inputs, arrays, typed
+maps, filter values and calculation arguments alike, so Ash casts it to that
+member only. `%{"label" => "5"}` stays a `label` though `"5"` also casts as
+the earlier `number` member, and a value the member rejects is an Ash error
+(`invalid_attribute` for an attribute), never stored as another member
+(`test/union_input_test.exs` "the member the client named").
 
 **`:map_with_tag` output.** The tag key is named by the member type's
 decoration, overrides included and used as written, so it matches the
@@ -293,7 +308,7 @@ asserted end to end by `test/union_input_test.exs`:
 | Input | `message` | Extra |
 |---|---|---|
 | Bare value (`"count" => 3`) | `Union input must be a map with exactly one member key` | `details.suggestion`: `Provide union input in the format: {"member_name": value}` ("a bare value is not_a_map") |
-| No member key (`%{"other" => 1}`, or `%{}`) | `Union input map does not contain any valid member key` | `vars.expectedMembers` `"number, label"`, `details.expectedMembers` `["number", "label"]` ("a map without a member key lists the expected members") |
+| No member key (`%{"other" => 1}`, `%{}`, or a member's tag without its member key) | `Union input map does not contain any valid member key` | `vars.expectedMembers` `"number, label"`, `details.expectedMembers` `["number", "label"]` ("a map without a member key lists the expected members") |
 | Several member keys (`%{"number" => 1, "label" => "x"}`) | `Union input map contains multiple member keys: %{foundKeys}` | `vars.foundKeys` and `vars.expectedMembers` `"number, label"` ("a map with several member keys is rejected") |
 
 `message` keeps its `%{…}` placeholder; clients fill it from `vars`. The first

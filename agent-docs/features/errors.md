@@ -19,8 +19,9 @@ There are two sources of error maps:
 
 Both paths end in `AshRpc.ErrorFormatter`, which applies the output
 formatter's casing. Exceptions raised anywhere inside `AshRpc.run_action/4` or
-`validate_action/4` are rescued and returned as failure responses too (see
-[pipeline](pipeline.md)).
+`validate_action/4` are rescued and returned as failure responses too, except
+those from building the runtime (an undecorated manifest, a raising
+`manifest/0`), which raise (see [pipeline](pipeline.md)).
 
 ## Wire error shape
 
@@ -292,11 +293,15 @@ Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
 `to_errors(runtime, errors, domain \\ nil, resource \\ nil, action \\ nil, context \\ %{})`
 returns a list of error maps. For pipeline execution errors and validation
 errors, `domain` is `entrypoint.domain`, `resource` and `action` come from the
-request and `context` is the request's Ash context. Errors from
-`parse_request`, and exceptions rescued at the top level of `run_action` /
-`validate_action` or passed to `error_response/3`, get `nil` for all of them
+request and `context` is the request's Ash context. That includes the errors
+found inside a `filter` or `sort` value: `parse_request` keeps them in
+`query_errors`, and they reach `to_errors/6` from stage 2, scoped to the
+request. Exceptions rescued at the top level of `run_action` /
+`validate_action` or passed to `error_response/3` get `nil` for all of them
 (and `%{}` context), so the profile sees `error_handler(nil)` /
-`show_raised_errors?(nil)`. The order is:
+`show_raised_errors?(nil)`. No other `parse_request` failure reaches
+`to_errors/6`: its reasons are built by `ErrorBuilder` and skip the handlers.
+The order is:
 
 1. `Ash.Error.to_error_class/1`.
 2. Unwrap nested `errors` lists into single errors.
@@ -338,14 +343,21 @@ request and `context` is the request's Ash context. Errors from
    "with an empty path, fields are named against the root").
 
 A handler returning `nil` drops the error and the remaining handlers are
-skipped. A handler that raises or throws fails closed: the error becomes a
-generic `internal_error` ("Something went wrong. Unique error id: …") with an
-`errorId`, never the unredacted original; the failure is logged.
+skipped. A handler that raises, throws or returns anything but a map or `nil`
+(`{:ok, error}` or a struct, say) fails closed: the error becomes a generic
+`internal_error` ("Something went wrong. Unique error id: …") with an
+`errorId`, never the unredacted original, and the remaining handlers are
+skipped. The failure, or the returned value, is logged under that id, never
+sent.
 
 Asserted in `test/errors_test.exs`:
 
 - "a handler returning nil drops the error"
 - "an error dropped by the resource handler skips the profile handler"
+- `describe "error handler failures fail closed"` (raises, throws, a return
+  that is neither a map nor `nil`, a struct, on the wire as JSON and through
+  `AshRpc.Plug`, and the profile handler skipped after a resource handler
+  fails)
 - "show_raised_errors? exposes the exception message for that domain only"
 - "policy errors are 'forbidden' unless the profile shows breakdowns" (the
   profile handler sees the breakdown message, so breakdowns are applied before

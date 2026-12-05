@@ -25,8 +25,9 @@ AshRpc.Manifest.Decorator.decorate(manifest, mapping_source, opts \\ [])
 - **Idempotent**: decorating an already-decorated manifest gives the same
   result (`test/manifest/decorator_test.exs` "decorate/3 is idempotent").
 - **Compile time, extension-owned**: the extension calls it while building its
-  manifest. `opts` may override `:output_formatter`; everything else comes
-  from the mapping source.
+  manifest. `opts` may override `:output_formatter`, `:custom_type_fields`
+  and `:custom_type_fields_hint`, and add `:extra_types`; everything else
+  comes from the mapping source.
 - The runtime never calls the mapping source. The one exception is
   `type_field_names/1`, the fallback for type modules missing from the type
   lookup or carrying no decorated override pair
@@ -40,18 +41,39 @@ AshRpc.Manifest.Decorator.decorate(manifest, mapping_source, opts \\ [])
   struct or an undeclared map-like custom type
   ([Untyped Structs Are Rejected](#untyped-structs-are-rejected)).
 - `ArgumentError` when:
-  - a formatter returns a non-string or raises;
+  - a formatter returns a non-string or raises, for any name it formats,
+    action input names included;
+  - a client-name override from `field_names/1`, `argument_names/2`,
+    `type_field_names/1` or an entrypoint's `metadata_field_names` doesn't map
+    an atom to a string (the message names the mapping source, the callback,
+    the resource, action, type or entrypoint, and the pair). An override for a
+    name that isn't a field of the resource is kept in `field_name_overrides`
+    but left out of the reverse map, so it can't take a real field's client
+    name;
+  - `entrypoint/1` returns something other than an `%AshRpc.Entrypoint{}` or
+    `nil`, or a wire entrypoint whose `name` isn't a string;
   - two wire entrypoints share a name;
+  - a wire entrypoint other than a generic action is on a resource
+    `exposed_resource?/1` doesn't expose (its records would carry no client
+    names). A generic action returns no records, so its resource may be
+    unexposed;
   - a wire entrypoint's `load_restrictions` is not `:none`, `{:allow, tree}`
-    or `{:deny, tree}`, a `nil` tree or entry included
+    or `{:deny, tree}`, a `nil` tree or entry and an improper list included
     (`test/manifest/decorator_test.exs` "a malformed load_restrictions raises,
-    naming the entrypoint"). An `%AshRpc.Entrypoint{}` passed with the
+    naming the entrypoint"), or holds an empty nested tree such as
+    `[comments: []]`, which would deny nothing or forbid `comments`; the
+    message suggests `:comments`. An `%AshRpc.Entrypoint{}` passed with the
     `entrypoint:` option isn't decorated, so it isn't checked;
+  - a wire entrypoint's `exposed_metadata_fields` isn't a list, or names
+    metadata the action doesn't have;
   - the `custom_type_fields:` option is not a 1-arity function
     (`test/manifest/custom_types_test.exs` "a custom_type_fields: value that
     isn't a 1-arity function raises");
   - a custom type declaration is invalid
     ([Declared Custom Types](#declared-custom-types)).
+
+`test/manifest/decorator_test.exs` "mapping-source returns checked at
+decoration" covers the mapping-source checks.
 
 Loading the manifest is separate: `AshRpc.Manifest.fetch!/1` (what a
 profile's `manifest:` calls) raises `ArgumentError` for a Spark DSL module
@@ -199,7 +221,7 @@ The per-action contract returned by `entrypoint/1`. Defaults are from
 
 | Field | Default | Runtime effect |
 |-------|---------|----------------|
-| `name` | — | Wire action name; key in `custom.ash_rpc.entrypoints`, matched against `params["action"]`. Duplicate names raise `ArgumentError` at decoration |
+| `name` | — | Wire action name; key in `custom.ash_rpc.entrypoints`, matched against `params["action"]`. A duplicate or non-string name raises `ArgumentError` at decoration |
 | `domain` | `nil` | Passed as `domain:` to every Ash call the request makes (`run_action` and `validate_action`), and in the error scope, where it selects the profile's `error_handler/1` and `show_raised_errors?/1` ([errors](errors.md)) |
 | `resource` | — | Resource the action runs on |
 | `action` | — | Action name, resolved through `AshRpc.Introspection.get_action!/3` on the runtime's action lookup |
@@ -210,8 +232,8 @@ The per-action contract returned by `entrypoint/1`. Defaults are from
 | `not_found_error?` | `true` | A get that finds nothing is an error; `false` returns `data: nil` |
 | `enable_filter?` | `true` | `false` makes top-level and nested `filter` a `filter_not_supported` with reason `disabled` |
 | `enable_sort?` | `true` | Same for `sort` / `sort_not_supported` |
-| `load_restrictions` | `:none` | `{:allow, tree}` or `{:deny, tree}`; normalized in `parse_request`, enforced in the field selector ([field selection](field-selection.md)) |
-| `exposed_metadata_fields` | `[]` | Action metadata the client may request ([action metadata](action-metadata.md)) |
+| `load_restrictions` | `:none` | `{:allow, tree}` or `{:deny, tree}` (malformed trees and empty nested trees raise at decoration); normalized in `parse_request`, enforced in the field selector ([field selection](field-selection.md)) |
+| `exposed_metadata_fields` | `[]` | Action metadata the client may request; names the action doesn't have raise at decoration ([action metadata](action-metadata.md)) |
 | `metadata_field_names` | `%{}` | Internal → client names for metadata fields ([action metadata](action-metadata.md)) |
 | `client_metadata_field_names` | `%{}` | Written by the decorator on wire entrypoints: client → internal names for every exposed metadata field. Mapping sources leave it unset |
 | `preset_fields` | `nil` | Not read by the pipeline. Carried for entrypoints an extension resolves outside the wire and passes with the `entrypoint:` option |

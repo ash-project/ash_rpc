@@ -29,12 +29,15 @@ Three layers decide what a client can get back:
    (see [Value formatting](#value-formatting)).
 2. **`entrypoint.exposed_metadata_fields`** (default `[]`) lists the fields the
    client may request. An empty list turns metadata off for that wire action.
-   The pipeline treats this list as final. A mapping source that wants "expose
+   The pipeline treats this list as final. Decoration raises `ArgumentError`
+   for a wire entrypoint whose list isn't a list or names metadata the action
+   doesn't have. A mapping source that wants "expose
    everything the action declares unless configured otherwise" can compute it
    with `AshRpc.Introspection.get_exposed_metadata_fields/2`.
 3. **`entrypoint.metadata_field_names`** (default `%{}`) maps internal names to
    client names. It is needed for names the formatter can't round-trip, such as
-   `meta_1` or `is_cached?`.
+   `meta_1` or `is_cached?`. A value that isn't a string raises `ArgumentError`
+   at decoration.
 
 The fixture rows in `test/support/manifest_builder.ex`:
 
@@ -55,7 +58,7 @@ returns from `entrypoint/1` (see [decoration](decoration.md)).
 `parse_request` resolves the param into `request.show_metadata`
 (`resolve_show_metadata/4` in `pipeline.ex`):
 
-- If the param is a non-empty list, each client name is looked up in the
+- If the param is a list, each client name is looked up in the
   entrypoint's `client_metadata_field_names` (the decorator's reverse map over
   every exposed field, overrides included; built on the fly for an entrypoint
   passed with `entrypoint:`). Any miss fails the request with one
@@ -66,8 +69,9 @@ returns from `entrypoint/1` (see [decoration](decoration.md)).
   request order and `details.allowedFields` the exposed client names
   (`test/action_metadata_test.exs` "internal names are not client names and are
   rejected").
-- If the param is absent (or `[]`): read actions get `[]`, and create, update
-  and destroy actions get every exposed field.
+- If the param is `[]`, every action type gets `[]`.
+- If the param is absent: read actions get `[]`, and create, update and
+  destroy actions get every exposed field.
 - Any other value (a string, a map) is `invalid_metadata_fields_type`
   (`test/run_action_test.exs` "malformed request params").
 
@@ -104,6 +108,8 @@ AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{}, %{
 Create, update and destroy don't merge metadata into the record. The response
 gets a top-level `metadata` key next to `data` instead. Without `metadataFields`,
 it holds every exposed field. With `metadataFields`, it holds only those.
+`"metadataFields": []` asks for none, and the response has no `metadata` key,
+as on a read.
 
 ```elixir
 AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{}, %{
@@ -122,6 +128,7 @@ AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{}, %{
 | `metadataFields` narrows the `metadata` object | "metadataFields narrows the mutation metadata object" |
 | Update returns `metadata` next to the updated record | "update returns metadata alongside the updated record" |
 | Destroy without `fields` returns `data: %{}` plus `metadata` | "destroy without fields returns empty data and the metadata" |
+| `metadataFields: []` gives no `metadata` key (create, update, destroy) | "an empty metadataFields list returns no metadata key" |
 | No `metadata` key when the entrypoint exposes nothing | "no metadata key when the entrypoint exposes none" |
 
 A mutation with no field selection and no metadata to show returns `data: %{}`

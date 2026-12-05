@@ -154,9 +154,15 @@ mix usage_rules.sync              # Regenerate the usage-rules block of this fil
 ```
 
 `.tool-versions` pins Elixir/Erlang, so plain `mix` works. The `reuse` check runs
-`pipx run reuse lint`, and every new file needs an SPDX header. Copy the header
-from an existing file of the same kind. Formats without comment syntax need a
-`<file>.license` sidecar (see `mix.lock.license`).
+`pipx run --spec 'reuse[charset-normalizer]' reuse lint` (without the extra,
+reuse can fail with `NoEncodingModuleError`), and every new file needs an SPDX
+header. Copy the header from an existing file of the same kind. Formats without
+comment syntax need a `<file>.license` sidecar (see `mix.lock.license`).
+
+`hex_audit` fails on two known advisories in the optional `ash_authentication`
+4.x tree: assent 0.2.13 and ash_authentication 4.15.1. Both fixes need
+ash_authentication 5.0, which is not released yet, so they are accepted. Any
+other `hex_audit` failure is new.
 
 ## Documentation Index
 
@@ -186,8 +192,8 @@ in step with `lib/` and the `test/support/` wiring.
 
 | Working On | See Documentation | Test Files |
 |------------|-------------------|------------|
-| **MappingSource, decoration, entrypoints, client names, formatters** | [features/decoration.md](agent-docs/features/decoration.md) | `test/manifest/decorator_test.exs`, `test/manifest/custom_test.exs`, `test/manifest/custom_types_test.exs`, `test/custom_type_fields_test.exs`, `test/manifest/redecorate_test.exs`, `test/untyped_struct_test.exs`, `test/entrypoint_test.exs`, `test/runtime_test.exs`, `test/profile_test.exs` |
-| **Pipeline stages, validation, transports, tenant, filter/sort/page, get actions** | [features/pipeline.md](agent-docs/features/pipeline.md) | `test/run_action_test.exs`, `test/validation_test.exs`, `test/context_test.exs`, `test/plug_test.exs`, `test/channel_test.exs`, `test/multitenancy_test.exs`, `test/filter_sort_test.exs`, `test/get_actions_test.exs` |
+| **MappingSource, decoration, entrypoints, client names, formatters** | [features/decoration.md](agent-docs/features/decoration.md) | `test/manifest/decorator_test.exs`, `test/manifest/custom_test.exs`, `test/manifest/custom_types_test.exs`, `test/custom_type_fields_test.exs`, `test/manifest/redecorate_test.exs`, `test/untyped_struct_test.exs`, `test/entrypoint_test.exs`, `test/runtime_test.exs`, `test/profile_test.exs`, `test/unexposed_embedded_test.exs` |
+| **Pipeline stages, validation, transports, tenant, filter/sort/page, get actions** | [features/pipeline.md](agent-docs/features/pipeline.md) | `test/run_action_test.exs`, `test/validation_test.exs`, `test/context_test.exs`, `test/plug_test.exs`, `test/channel_test.exs`, `test/multitenancy_test.exs`, `test/filter_sort_test.exs`, `test/structured_filter_test.exs`, `test/get_actions_test.exs` |
 | **Field selection, calculations, aggregates, nested query options, unions, load restrictions** | [features/field-selection.md](agent-docs/features/field-selection.md) | `test/field_selector_test.exs`, `test/untyped_struct_test.exs`, `test/typed_field_selection_test.exs`, `test/calculations_test.exs`, `test/aggregates_test.exs`, `test/nested_query_opts_test.exs`, `test/default_page_type_test.exs`, `test/load_restrictions_test.exs`, `test/result_output_test.exs`, `test/result_processor_test.exs`, `test/type_classification_test.exs`, `test/union_output_test.exs`, `test/keyword_tuple_test.exs`, `test/typed_struct_test.exs`, `test/generic_returns_test.exs`, `test/embedded_resources_test.exs`, `test/field_extractor_test.exs` |
 | **Value/input formatting, declared-only output, union input, unconstrained maps, name mapping, client-name resolution** | [features/formatting.md](agent-docs/features/formatting.md) | `test/value_formatter_test.exs`, `test/declared_output_test.exs`, `test/field_formatter_test.exs`, `test/field_name_translation_test.exs`, `test/union_input_test.exs`, `test/unconstrained_map_test.exs`, `test/complex_input_test.exs`, `test/client_names_test.exs`, `test/filter_input_test.exs` |
 | **Action metadata** | [features/action-metadata.md](agent-docs/features/action-metadata.md) | `test/action_metadata_test.exs` |
@@ -278,7 +284,11 @@ Errors built from pipeline reasons skip both handlers; the errors found inside a
 (`test/errors_test.exs` pins the bypass).
 Exceptions raised during `run_action`/`validate_action` are logged with their
 stacktrace and returned as failures: `unknown_error` for an exception that isn't
-an Ash error, otherwise the type its `AshRpc.Error` impl gives.
+an Ash error, otherwise the type its `AshRpc.Error` impl gives. Building the
+runtime comes first and isn't rescued: an undecorated manifest or a raising
+`manifest/0` raises, unlogged, and `manifest/0` runs once per request.
+A handler that raises, throws or returns neither a plain map nor `nil` (a struct included) fails closed
+(`internal_error` with an `errorId`, later handlers skipped).
 
 ### Core Patterns
 - **Type-driven dispatch**: `FieldSelector` and `ValueFormatter` both recurse on `{type, constraints}`
@@ -293,8 +303,8 @@ an Ash error, otherwise the type its `AshRpc.Error` impl gives.
   an `Ash.Union` inside it encodes as its value instead of `{member: value}`,
   and `run_action/4` callers get raw structs
 - **Typed output**: typed maps and structs (keywords and tuples included) emit only their declared fields on every output path, under decorated names; undeclared keys are dropped and struct values go through `Map.from_struct/1`
-- **Values formatted without extraction** (`ValueFormatter.format/5` on `:output`): scalar structs (`DateTime`, `Duration`, `Decimal`, …) at typed scalar positions get the extracted wire shape, resource structs keep only their manifest fields (`nil` for unloaded and forbidden values, `%{}` for a resource not in the manifest), and a raw `%Ash.Union{}` becomes `{member: value}`. Untyped data is unchanged
-- **Tenant param**: a `tenant` request param overrides the transport tenant (`conn` or `socket.assigns[:ash_tenant]`); one that isn't a string, integer or atom is `invalid_tenant_type`
+- **Values formatted without extraction** (`ValueFormatter.format/5` on `:output`): scalar structs (`DateTime`, `Duration`, `Decimal`, …) at typed scalar positions get the extracted wire shape, resource structs keep only their manifest fields (`nil` for unloaded and forbidden values, `%{}` for a resource not in the manifest), and a raw `%Ash.Union{}` becomes `{member: value}`. Untyped data is unchanged. Strict exposure doesn't apply here: a whole record emits every loaded relationship, including ones to unexposed resources
+- **Tenant param**: a `tenant` request param overrides the transport tenant (`conn` or `socket.assigns[:ash_tenant]`); one that isn't a string, integer or atom, or is `true`/`false`, is `invalid_tenant_type`
 - **Optional transports**: `AshRpc.Plug` / `AshRpc.Channel` are wrapped in `Code.ensure_loaded?/1` and only exist when plug/phoenix are present. `AshRpc.Context.from_source/1` follows the same rule
 
 ## Common Errors
@@ -309,7 +319,8 @@ an Ash error, otherwise the type its `AshRpc.Error` impl gives.
 | Formatter change in a test has no effect | The output formatter is fixed at decoration time | `ManifestBuilder.build(output_formatter: …)` or `AshRpc.Manifest.redecorate/2`, then pass `manifest:` |
 | Test sees unexpected data/state | `ManifestBuilder.manifest/0` is cached in `:persistent_term` | Use `build/1` for a variant manifest. Don't mutate the cached one |
 | `action_not_found` | Wire name not in `@entrypoints`, or `entrypoint/1` returned `nil` | Add it to `manifest_builder.ex` |
-| `invalid_action_type` / `invalid_tenant_type` | The `action` param is not a string, or the `tenant` param is not a string, integer or atom (a map, a list, a float) | Send the action's wire name; send a scalar tenant |
+| `invalid_request_format` | The request params are not a map (a channel payload of `"x"`, `[1]` or `null`, or a direct caller's non-map) | Send a JSON object of request params |
+| `invalid_action_type` / `invalid_tenant_type` | The `action` param is not a string (JSON `true`/`false` included), or the `tenant` param is not a string, integer or atom, or is `true`/`false` (a map, a list, a float, a boolean) | Send the action's wire name; send a string or integer tenant |
 | `unknown_field` through a relationship | Destination resource not exposed | Add it to `@exposed` in the test mapping source (not `Secret`, which stays unexposed on purpose) |
 | `unknown_input` | An input key that isn't one of the action's client names (a misspelling, another casing, or a private `public? false` argument), or a nested key that isn't a client name of its type (`path` locates it); raised by ash_rpc before Ash runs. Also a key in a structured filter operator value or a calculation argument value, or a filter `input` argument name (`path` runs through a `filter`, top level or in a relationship's query options like `["comments", "filter", …]`, or through the calculation's `args`) | Send the client name from the manifest, or drop the key |
 | `unknown_field` / sort or filter error for a correctly spelled name | The name is in a non-client casing (e.g. `view_count` under `:camel_case`) | Send the client name; names are matched exactly |
@@ -319,7 +330,7 @@ an Ash error, otherwise the type its `AshRpc.Error` impl gives.
 | `UndefinedFunctionError` on `AshRpc.Plug` / `AshRpc.Channel` | plug/phoenix not in the consumer's deps | They're optional deps. Add them in the consumer |
 | A failed sign-in or bad token comes back as `internal_error` | The AshAuthentication impls only compile when `ash_authentication` is in the app's deps | Add `ash_authentication` to the app's deps and recompile ash_rpc (`mix deps.compile ash_rpc --force`) |
 | `invalid_query_opts` | Query envelope on a non-relationship or to-one field, `args` mixed with query opts, `page` mixed with bare `limit`/`offset`, a bare `limit`/`offset` that is not a non-negative integer, or a relationship envelope key that isn't an envelope option (`vars.keys`, as sent) | Use the envelope only on has_many/many_to_many; pick `page` or `limit`/`offset`; send integers ≥ 0; send only `fields`/`page`/`filter`/`sort`/`limit`/`offset` by their client names |
-| `invalid_filter` | A filter statement (the param, a list entry, an `and`/`or`/`not` operand, a relationship's condition) is a string, number, boolean or null, or an `and`/`or` is empty; `path` locates it | Send a map (or a list of maps) of fields, relationships and `and`/`or`/`not` |
+| `invalid_filter` | A filter statement (the param, a list entry, an `and`/`or`/`not` operand, a relationship's condition) is a string, number or boolean, or an `and`/`or` is empty; or a list entry, operand or condition is null (a null `filter` param counts as absent); `path` locates it | Send a map (or a list of maps) of fields, relationships and `and`/`or`/`not` |
 | `invalid_filter_value` | An `in` given a non-list, a value an operator's own type can't cast (`isNil` takes a boolean, `contains` a string), or a value the field's type can't cast (`["a"]` for a string, `"abc"` for an integer); `path` ends at the operator, `details.expected` says what it takes. With `path` `["filter"]` and no `details.expected`: a value Ash itself rejected | Send a value of the shape the operator takes |
 | `unsortable_field` | A sort on a relationship, on a calculation with required arguments, or on a field the manifest marks unsortable (`details.reason`) | Sort on an attribute, aggregate or argument-free calculation |
 | `filter_not_supported` / `sort_not_supported` | `details.reason` `disabled`: the entrypoint sets `enable_filter?`/`enable_sort?: false`. `unsupported`: the param is on a non-list action (a `get?`/`get_by` entrypoint or a non-read action) or the relationship isn't filterable/sortable | Remove the param, or flip the entrypoint flag |
@@ -327,11 +338,17 @@ an Ash error, otherwise the type its `AshRpc.Error` impl gives.
 | `invalid_calculation_argument` | A calculation argument value its type rejects, or a missing required one (field selection `args`, from Ash; or a filter `input`, checked by ash_rpc, sent or not); `path` ends at the calculation's `args` / `input` | Send a value of the argument's type |
 | `load_not_allowed` / `load_denied` | Requested field is outside the entrypoint's `{:allow, …}` list, or inside its `{:deny, …}` list | Change `load_restrictions` on the entrypoint (see `agent-docs/features/field-selection.md`) |
 | `invalid_union_input` "must be a map" | Bare value for a union input. `path` locates the union value (input keys as sent and array indexes), and the error is collected with the request's other input errors (`unknown_input`) | Wrap it: `%{"member_name" => value}` |
-| `invalid_union_input` "does not contain any valid member key" | Map has no key naming a member; `path` as above | Use a member name from `vars.expectedMembers` |
+| `invalid_union_input` "does not contain any valid member key" | Map has no key naming a member (a member's tag key alone doesn't count); `path` as above | Use a member name from `vars.expectedMembers` |
 | `invalid_union_input` "contains multiple member keys" | More than one member key in the map; `path` as above | Send exactly one member key |
 | `ArgumentError` "is a Spark DSL module that persists no :manifest" | `AshRpc.Manifest.fetch!/1` (a profile's `manifest:`) names a Spark DSL module that doesn't persist a manifest under `:manifest` | Persist the decorated manifest under `:manifest`, or name a module that exports `manifest/0` |
 | `ArgumentError` "custom_type_fields: must be a 1-arity function" | `decorate/3`'s `custom_type_fields:` option is `nil` or another non-function | Pass a 1-arity function of the type module, or leave the option out to use the mapping source's callback |
-| `ArgumentError` "invalid load_restrictions on wire entrypoint" | A wire entrypoint's `load_restrictions` isn't `:none`, `{:allow, tree}` or `{:deny, tree}` (a typo such as `{:allowed, …}`, a `nil` tree or entry) | Fix the entrypoint's `load_restrictions` (see `AshRpc.Entrypoint`) |
+| `ArgumentError` "invalid load_restrictions on wire entrypoint" | A wire entrypoint's `load_restrictions` isn't `:none`, `{:allow, tree}` or `{:deny, tree}` (a typo such as `{:allowed, …}`, a `nil` tree or entry, an improper list) | Fix the entrypoint's `load_restrictions` (see `AshRpc.Entrypoint`) |
+| `ArgumentError` "empty nested tree for … in load_restrictions" | A nested entry like `comments: []` in a wire entrypoint's tree, which would deny nothing (`:deny`) or forbid `comments` (`:allow`) | Name the field itself (`:comments`), or list what's under it |
+| `ArgumentError` "returned the override … overrides map atom names to strings" | A `field_names/1`, `argument_names/2`, `type_field_names/1` or `metadata_field_names` entry with a non-string value or a non-atom key | Map atom names to string client names |
+| `ArgumentError` "overrides are a map or keyword list of atom names to strings" | `field_names/1`, `argument_names/2`, `type_field_names/1` or an entrypoint's `metadata_field_names` returned something that isn't a map or keyword list (`nil`, say) | Return `%{}` for no overrides |
+| `ArgumentError` "entrypoint/1 returned …" | `entrypoint/1` returned something other than `%AshRpc.Entrypoint{}` or `nil`, or a wire entrypoint whose `name` isn't a string | Return an `%AshRpc.Entrypoint{}` with a string `name`, or `nil` |
+| `ArgumentError` "which its exposed_resource?/1 doesn't expose" | A wire entrypoint (not a generic action) on a resource the mapping source doesn't expose; its records would carry no client names | Expose the resource, or return `nil` from `entrypoint/1` |
+| `ArgumentError` "exposed_metadata_fields of wire entrypoint" | `exposed_metadata_fields` is not a list, or names metadata the action doesn't declare | List only the action's `metadata` names |
 | `AshRpc.RuntimeBoundaryTest` failure | Runtime code under `lib/ash_rpc/` calls `Ash.Resource.Info`, `Ash.DataLayer` or reads the app env (Rule 3) | Read shape from `runtime` lookups; allowlist only calls that classify runtime values, with a reason |
 | `reuse lint` failure | New file without an SPDX header | Add the header (or a `.license` sidecar) |
 

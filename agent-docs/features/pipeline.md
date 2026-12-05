@@ -36,10 +36,15 @@ is in [field selection](field-selection.md), value formatting in stage 4 is in
   or `%{"success" => false, "errors" => [...]}`. Key casing comes from the
   output formatter. Mutations with exposed metadata add a `"metadata"` key
   ([action metadata](action-metadata.md)).
-- Both functions `rescue`, log the exception with its stacktrace, and return it
-  as an `unknown_error` failure response, so a crash inside the pipeline is
-  still a wire error (`test/run_action_test.exs` "exceptions raised while
-  handling a request").
+- Both functions build the runtime first (`Runtime.new/2`, the one
+  `manifest/0` call of the request), then `rescue` the rest: they log the
+  exception with its stacktrace and return it as an `unknown_error` failure
+  response built from that runtime, so a crash inside the pipeline is still a
+  wire error (`test/run_action_test.exs` "exceptions raised while handling a
+  request"). An undecorated manifest, or an exception from `manifest/0`,
+  raises from the call itself, unlogged ("an undecorated manifest raises
+  once, without logging it", "the manifest is read once for a request whose
+  handling raises").
 
 ## `AshRpc.Runtime`
 
@@ -101,7 +106,12 @@ Returns `{:ok, %AshRpc.Request{}}` or `{:error, reason}`. The steps run in
 order, and the first one that fails ends the parse, with two exceptions:
 `input` errors (key misses and malformed union values) are collected into one
 response, and `filter`/`sort` errors are collected on `Request.query_errors`
-and reported when the query runs (step 9). In order:
+and reported when the query runs (step 9). Params that aren't a map (or are
+a struct) fail before step 1 with `{:invalid_request_format, params}`, since a
+channel payload can be any JSON value; nothing is logged. Its
+`vars.received` is the value inspected, or only `%Module{}` for a struct (which
+only a server-side caller can pass), so struct fields never reach the client.
+In order:
 
 1. Resolves every param key through the `:params` vocabulary (`getBy` →
    `:get_by`, `metadataFields` → `:metadata_fields` under `:camel_case`;
@@ -111,9 +121,10 @@ and reported when the query runs (step 9). In order:
    `runtime.entrypoints[params["action"]]`. A missing or empty action is
    `{:missing_required_parameter, :action}`; an unknown name is
    `{:action_not_found, name}`; an action that is not a string (a number, a
-   list, a map) is `{:invalid_action_type, value}`.
-3. Checks the `tenant` param (a string, integer or atom, else
-   `{:invalid_tenant_type, value}`) and applies it with
+   list, a map, `true` or `false`) is `{:invalid_action_type, value}`. Other
+   atoms are names from server-side callers.
+3. Checks the `tenant` param (a string, integer or atom other than `true` and
+   `false`, else `{:invalid_tenant_type, value}`) and applies it with
    `AshRpc.Context.put_tenant_param/2`.
 4. Reads the action with `AshRpc.Introspection.get_action!(runtime, resource,
    action)`, then `augment_action/2` sets `action.get?` to true when the
@@ -162,6 +173,14 @@ raw Ash result (`{:ok, result}` or `{:error, error}`).
 | `:update` / `:destroy` | `Ash.bulk_update/4` / `Ash.bulk_destroy/4` over a query narrowed by the identity and limited to 1, with `read_action: entrypoint.read_action` when set. Zero matched records is `not_found` for both. Ash's batch-index prefix on bulk error paths (`[0]`) is dropped, so an update error has the same `path` as on `validate_action` |
 | `:action` | `Ash.run_action/1`; a resource-returning action gets the requested loads applied with `Ash.load/3`; a bare `:ok` becomes `%{}` |
 
+A create, update, destroy or generic action whose `request.load` carries
+filter or sort errors on a relationship's load query (nested query options,
+however deep, a calculation's nested load included) is refused before it runs:
+Ash would see them only after the action's side effects. The errors get the
+path a read reports them under, so the client sees the same `unknown_field`,
+`unknown_filter_operator`, … with the same `path` (`test/filter_sort_test.exs`
+"errors in nested query options outside a read").
+
 Identity errors (`missing_identity`, `invalid_identity`) come from this stage,
 when the bulk target query is built.
 
@@ -208,6 +227,7 @@ passes through untouched (`ValueFormatter` leaves an unconstrained `:map` and
 | `pagination` | Parsed page map, or `nil` |
 | `runtime` | The `%AshRpc.Runtime{}` |
 | `show_metadata` | Metadata fields to return (default `[]`) |
+| `query_errors` | Errors found inside the `filter` and `sort` values (default `[]`), added to the query when a read runs (see [Filter](#filter)) |
 
 There is no primary-key field: update/destroy use `identity`, get-style reads
 use `get_by`.
@@ -292,11 +312,12 @@ end
 ## `tenant` param
 
 A `tenant` request param overrides the conn, socket or context tenant. It must
-be a string, an integer or an atom (what `Ash.ToTenant` converts); anything
-else (a map, a list, a float) is `invalid_tenant_type` with `path` the
-formatted `tenant` key. Its message asks for "a string or an integer", since
-atoms come only from server-side callers. Its value is otherwise passed to Ash unchecked, and
-the transport tenant is not checked at all. Covered in
+be a string, an integer or an atom (what `Ash.ToTenant` converts) other than
+`true` and `false`, which JSON booleans decode to; anything else (a map, a
+list, a float, a boolean) is `invalid_tenant_type` with `path` the formatted
+`tenant` key. Its message asks for "a string or an integer", since other atoms
+come only from server-side callers. Its value is otherwise passed to Ash
+unchecked, and the transport tenant is not checked at all. Covered in
 `test/multitenancy_test.exs` with the attribute-multitenant `AshRpc.Test.Note`:
 
 ```elixir
@@ -317,9 +338,9 @@ AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{tenant: "w1"}, %{
   and the action runs").
 - Nested envelopes stay inside the tenant ("a paged replies envelope stays
   inside the tenant").
-- A non-scalar tenant param is rejected, a string, integer or boolean one
-  reaches the request, and a transport tenant is never checked ("a tenant
-  param that is not a scalar" describe).
+- A non-scalar or boolean tenant param is rejected, a string, integer or
+  other atom one reaches the request, and a transport tenant is never checked
+  ("a tenant param that is not a scalar" describe).
 
 ## `filter`, `sort` and `page`
 
@@ -392,8 +413,10 @@ coerces filter values (`Ash.Type.coerce/3`): no constraints, a NewType's
 included (`gt: -1` on a `min: 0` field stays valid), and a string on an atom
 field stays a string, so no atom is created. So `"2"` matches an integer `2`,
 and `"abc"` for an integer, a list for a string, or a value whose cast raises
-is `invalid_filter_value` at the operator (describes "invalid filter values"
-and "filter value casting"). Calculation `input` values are formatted with each argument's type.
+is `invalid_filter_value` at the operator (`test/filter_sort_test.exs`
+describes "invalid filter values" and "filter value casting"; the describes
+cited below are in the same file). Calculation `input` values are formatted
+with each argument's type.
 A field miss is dropped and reported as `NoSuchField` (`path` where it sits,
 e.g. `["filter", "author", "posts"]`), an operator miss as
 `NoSuchFilterPredicate` (`input` on a field that isn't a calculation
@@ -410,8 +433,10 @@ a client name, or a rejected argument value, which drop the whole field; a
 calculation `input` that is not a map is `invalid_calculation_args` at
 `[filter, calc, input]`. A statement (the filter, a list entry, an
 `and`/`or`/`not` operand, a relationship's condition) that is a string,
-number, boolean or null, and an empty `and`/`or`, is dropped and reported as an
-`InvalidValue` rendered `invalid_filter` at its path ("invalid filter shapes").
+number or boolean, a list entry, operand or condition that is null, and an
+empty `and`/`or`, is dropped and reported as an `InvalidValue` rendered
+`invalid_filter` at its path ("invalid filter shapes"). A null `filter` param
+counts as absent ("an absent or nil filter is allowed").
 Example: e.g. `%{"slug" => %{"isNil" => true}}`, also inside
 `and` / `or` ("filter with isNil"; "filter and sort reach the request with
 internal names" shows `request.filter == %{slug: %{is_nil: true}}`).

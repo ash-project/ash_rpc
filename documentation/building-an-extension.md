@@ -111,9 +111,14 @@ can't be served:
   fields get the same client name.
 - `AshRpc.Manifest.UntypedStructError` for an untyped struct or an
   undeclared map-like custom type (below).
-- `ArgumentError` for a formatter that doesn't return a string, a duplicate
-  wire name, a malformed `load_restrictions`, a `custom_type_fields:` option
-  that isn't a 1-arity function, or an invalid custom type declaration.
+- `ArgumentError` for a formatter that doesn't return a string, client-name
+  overrides that aren't a map (or keyword list) of atoms to strings, an
+  `entrypoint/1` return that isn't an `%AshRpc.Entrypoint{}` or `nil`, a
+  wire entrypoint with a non-string or duplicate name, on an unexposed
+  resource (generic actions excepted), with a malformed `load_restrictions`
+  (an empty nested tree such as `[comments: []]` included) or with
+  `exposed_metadata_fields` the action doesn't have, a `custom_type_fields:` option that isn't a 1-arity function,
+  or an invalid custom type declaration.
 
 Generating and decorating walks the whole app, so do it once and cache the
 result. The profile reads the manifest on every request with
@@ -148,10 +153,14 @@ end
 
 - `c:AshRpc.Profile.error_handler/1` and
   `c:AshRpc.Profile.show_raised_errors?/1` get the entrypoint's `domain`
-  for errors from running or validating the action, and `nil` for errors
-  found while parsing the request and for rescued exceptions. See
-  `AshRpc.ErrorHandler` for which errors reach a handler: most of the ones
-  ash_rpc builds from a malformed request don't.
+  for errors from running or validating the action, an exception raised
+  while `AshRpc.validate_action/4` builds the query or changeset included.
+  They get `nil` for an exception that escapes the request's handling to
+  `AshRpc.run_action/4` or `AshRpc.validate_action/4`, and for
+  `AshRpc.error_response/3`.
+  See `AshRpc.ErrorHandler` for which errors reach a handler: of the ones
+  ash_rpc finds while parsing a request, only the errors inside a `filter`
+  or `sort` value do, with the entrypoint's domain.
 - `c:AshRpc.Profile.show_raised_errors?/1` and
   `c:AshRpc.Profile.show_policy_breakdowns?/0` expose internals. Enable them
   in development only.
@@ -250,6 +259,11 @@ AshRpc.Case.snake_to_camel_case(:view_count)
 #=> "viewCount"
 ```
 
+- `AshRpc.ValueFormatter.format/5` on a whole record emits every
+  relationship loaded on it, including relationships to resources the
+  mapping source doesn't expose. Strict exposure applies only to field
+  selection (`AshRpc.RequestedFieldsProcessor` and requests), so load only
+  what the client may see before formatting a record.
 - `AshRpc.Introspection` also answers pagination and metadata questions
   about an action, and the filter rules a client generator must follow
   (`filter_value_kind/2`, `filter_operator_allowed?/3`).

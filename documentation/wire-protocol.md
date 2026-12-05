@@ -23,9 +23,12 @@ same formatter (`getBy`, `metadataFields`, `hasMore`, `greaterThan`).
 
 ## Request params
 
+The params are a JSON object; anything else (a string, a list, `null`) is
+`invalid_request_format`.
+
 | Param | Value | Used by |
 |---|---|---|
-| `action` | The entrypoint's wire name (a string) | Every request |
+| `action` | The entrypoint's wire name (a string; anything else, `true` and `false` included, is `invalid_action_type`) | Every request |
 | `input` | A map of the action's inputs (arguments and accepted attributes) | Create, update, destroy, generic actions, read arguments |
 | `fields` | The field selection (see below) | Required for reads and for generic actions whose return takes a selection; optional for create, update and destroy |
 | `identity` | Which record an update or destroy targets | Update, destroy |
@@ -33,12 +36,16 @@ same formatter (`getBy`, `metadataFields`, `hasMore`, `greaterThan`).
 | `filter` | A filter (see below) | List reads |
 | `sort` | A sort string or a list of them | List reads |
 | `page` | `limit`, `offset`, `count`, `after`, `before` | Paginated list reads |
-| `tenant` | A string or an integer; overrides the transport's tenant | Any |
+| `tenant` | A string or an integer (anything else, `true` and `false` included, is `invalid_tenant_type`); overrides the transport's tenant | Any |
 | `metadataFields` | A list of action metadata field names | Entrypoints that expose metadata |
 
 Unknown top-level keys are ignored. An unknown key inside `input` is an
 `unknown_input` error, one per key, and so is an unknown key nested inside
 a typed input value.
+
+A union value, in `input`, a filter or calculation arguments, is a map with
+exactly one key naming its member: `{"count": {"label": "5"}}`. The value is
+cast to that member only. Anything else is `invalid_union_input`.
 
 ## Field selection
 
@@ -58,7 +65,16 @@ selection:
 ```
 
 - A relationship, an embedded resource or a typed map, struct, keyword or
-  tuple value takes a list of its own fields.
+  tuple value takes a list of its own fields. `null`, a string, a number or
+  a map in its place is `unsupported_field_combination` (a map is a
+  to-many relationship's query envelope only). Named bare (or with
+  `[]`), it is `requires_field_selection`, except inside a typed map, struct,
+  keyword or tuple, where a typed field named bare comes back whole. An
+  embedded resource always needs its list.
+- A calculation or relationship is returned only where it can be loaded.
+  Selected in the value of an aggregate, of a typed map, struct, keyword or
+  tuple field, or of a union member in a generic action's return, it is
+  `invalid_field_selection`.
 - A calculation with arguments takes `{"args": {…}}`, plus `"fields"` when
   its return needs a selection.
 - A union takes the names of the members to return, and a member whose value
@@ -77,7 +93,9 @@ selection:
   ```
 
   The keys are `fields`, `filter`, `sort`, `page`, `limit` and `offset`.
-  `page` returns the page shape below in place of the list.
+  `page` returns the page shape below in place of the list. A filter or sort
+  error here fails the request before a create, update, destroy or generic
+  action runs.
 
 An entrypoint can restrict which relationships, calculations and aggregates
 may be loaded (`load_not_allowed`, `load_denied`); see `AshRpc.Entrypoint`.
@@ -108,8 +126,9 @@ A filter is a map of field names to conditions, or a list of such maps:
 ## Sort
 
 A comma-separated string or a list of strings: `"-viewCount,title"` or
-`["-viewCount", "title"]`. No prefix or `+` sorts ascending, and `-`
-descending. `++` sorts ascending with `nil`s first, and `--` descending with
+`["-viewCount", "title"]`. Anything else, or a list entry that isn't a
+string (a map, a number, `true`), is `invalid_sort`. No prefix or `+` sorts
+ascending, and `-` descending. `++` sorts ascending with `nil`s first, and `--` descending with
 `nil`s last.
 
 ## Pagination
@@ -137,6 +156,10 @@ plain list.
 `metadataFields` names the metadata fields to return, from those the
 entrypoint exposes. A read merges them into each record. A create, update or
 destroy returns them in a top-level `metadata` key next to `data`.
+
+Without `metadataFields`, a read returns no metadata, and a create, update
+or destroy returns every exposed field. `"metadataFields": []` returns none:
+the response has no `metadata` key.
 
 ## Responses
 
