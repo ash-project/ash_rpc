@@ -35,10 +35,22 @@ defmodule AshRpc.Manifest.Decorator do
       declared fields (`AshRpc.Introspection.find_untyped_struct/2`;
       `check_untyped_structs!/4` runs that check for one entrypoint).
     * `ArgumentError` when:
-      * a formatter returns something other than a string, or raises;
+      * a formatter returns something other than a string, or raises, for
+        any name it formats (action input names included);
+      * a `field_names/1`, `argument_names/2` or `type_field_names/1`
+        override, or an entrypoint's `metadata_field_names` entry, doesn't
+        map an atom to a string. A `field_names/1` override for a name that
+        isn't a field of the resource is ignored;
+      * `entrypoint/1` returns something other than an `%AshRpc.Entrypoint{}`
+        or `nil`, or a wire entrypoint whose `name` isn't a string;
       * two wire entrypoints share a name;
+      * a wire entrypoint other than a generic action is on a resource the
+        mapping source doesn't expose;
       * a wire entrypoint's `load_restrictions` is not `:none`,
-        `{:allow, tree}` or `{:deny, tree}` (see `AshRpc.Entrypoint`);
+        `{:allow, tree}` or `{:deny, tree}`, or has an empty nested tree such
+        as `[comments: []]` (see `AshRpc.Entrypoint`);
+      * a wire entrypoint's `exposed_metadata_fields` isn't a list of the
+        action's metadata names;
       * the `custom_type_fields:` option is not a 1-arity function;
       * a custom type declaration is invalid (see `decorate/3`).
   """
@@ -134,7 +146,11 @@ defmodule AshRpc.Manifest.Decorator do
       declared?: &MapSet.member?(declared, &1),
       exposed: exposed,
       struct_inputs: struct_input_resources(manifest, exposed),
-      actions_by_resource: Enum.group_by(manifest.entrypoints, & &1.resource, & &1.action.name)
+      actions_by_resource: Enum.group_by(manifest.entrypoints, & &1.resource, & &1.action.name),
+      inputs_by_action:
+        Map.new(manifest.entrypoints, fn e ->
+          {{e.resource, e.action.name}, Enum.map(e.action.inputs, & &1.name)}
+        end)
     }
 
     resources = Enum.map(manifest.resources, &decorate_resource(&1, ctx))
@@ -159,7 +175,7 @@ defmodule AshRpc.Manifest.Decorator do
             resource_lookup: resource_lookup,
             type_lookup: type_lookup
           },
-          custom_type_fields_hint(mapping_source, opts)
+          %{exposed: exposed, hint: custom_type_fields_hint(mapping_source, opts)}
         ),
       vocabulary: vocabulary(output_formatter)
     }
@@ -233,7 +249,11 @@ defmodule AshRpc.Manifest.Decorator do
   defp decorate_resource(%Manifest.Resource{module: module} = resource, ctx) do
     cond do
       MapSet.member?(ctx.exposed, module) ->
-        overrides = module |> ctx.source.field_names() |> Map.new()
+        overrides =
+          module
+          |> ctx.source.field_names()
+          |> overrides!(ctx.source, "field_names/1", "resource #{inspect(module)}")
+
         put_resource_names(resource, overrides, argument_overrides(module, ctx), true, ctx)
 
       resource.embedded? or MapSet.member?(ctx.struct_inputs, module) ->
@@ -260,10 +280,12 @@ defmodule AshRpc.Manifest.Decorator do
       client_field_names: reverse_map(field_names),
       calculation_argument_names: calculation_argument_names(resource, ctx.formatter),
       field_name_overrides: overrides,
-      reverse_field_name_overrides: reverse_map(overrides),
+      reverse_field_name_overrides: reverse_map(Map.take(overrides, Map.keys(field_names))),
       argument_name_overrides: argument_overrides,
       reverse_argument_name_overrides:
-        Map.new(argument_overrides, fn {a, m} -> {a, reverse_map(m)} end),
+        Map.new(argument_overrides, fn {action, m} ->
+          {action, reverse_map(Map.take(m, Map.get(ctx.inputs_by_action, {module, action}, [])))}
+        end),
       authorize_bulk_strategy: authorize_bulk_strategy(module)
     }
 
@@ -308,7 +330,14 @@ defmodule AshRpc.Manifest.Decorator do
     |> Map.get(module, [])
     |> Enum.uniq()
     |> Enum.reduce(%{}, fn action, acc ->
-      case module |> ctx.source.argument_names(action) |> Map.new() do
+      module
+      |> ctx.source.argument_names(action)
+      |> overrides!(
+        ctx.source,
+        "argument_names/2",
+        "action #{inspect(action)} on #{inspect(module)}"
+      )
+      |> case do
         empty when map_size(empty) == 0 -> acc
         mapping -> Map.put(acc, action, mapping)
       end
@@ -493,8 +522,11 @@ defmodule AshRpc.Manifest.Decorator do
     module = Manifest.Type.effective_module(type)
 
     case not is_nil(module) and Code.ensure_loaded?(module) and source.type_field_names(module) do
-      mapping when is_map(mapping) -> Map.new(mapping)
-      _ -> nil
+      mapping when is_map(mapping) ->
+        overrides!(mapping, source, "type_field_names/1", "type #{inspect(module)}")
+
+      _ ->
+        nil
     end
   end
 
@@ -545,21 +577,26 @@ defmodule AshRpc.Manifest.Decorator do
     action = decorate_action_types(action, ctx)
     resource_struct = Map.get(resource_lookup, resource)
 
+    where = "action #{inspect(action.name)} on #{inspect(resource)}"
+
     expected =
       Map.new(action.inputs, fn input ->
-        {Introspection.format_input_name(resource_struct, action.name, input.name, ctx.formatter),
-         input.name}
+        name =
+          checked_client_name!(input.name, ctx.formatter, where, fn ->
+            Introspection.format_input_name(
+              resource_struct,
+              action.name,
+              input.name,
+              ctx.formatter
+            )
+          end)
+
+        {name, input.name}
       end)
 
     if map_size(expected) != length(action.inputs) do
       raise NameCollisionError,
-        message:
-          collision_message(
-            action,
-            resource_struct,
-            ctx.formatter,
-            "action #{inspect(action.name)} on #{inspect(resource)}"
-          )
+        message: collision_message(action, resource_struct, ctx.formatter, where)
     end
 
     payload = %{
@@ -624,23 +661,87 @@ defmodule AshRpc.Manifest.Decorator do
     end)
   end
 
-  defp wire_entrypoints(entrypoints, source, formatter, lookups, hint) do
+  defp wire_entrypoints(entrypoints, source, formatter, lookups, %{exposed: exposed, hint: hint}) do
     Enum.reduce(entrypoints, %{}, fn entrypoint, acc ->
       case source.entrypoint(entrypoint) do
         nil ->
           acc
 
         %AshRpc.Entrypoint{name: name} = e ->
+          check_wire_name!(name, entrypoint, source)
+
           if Map.has_key?(acc, name) do
             raise ArgumentError,
                   "duplicate wire entrypoint name #{inspect(name)} from #{inspect(source)}"
           end
 
+          check_exposed!(e, entrypoint, source, exposed)
           check_load_restrictions!(e)
+          check_exposed_metadata_fields!(e, entrypoint)
           check_untyped_structs!(entrypoint, e, lookups, hint: hint)
-          Map.put(acc, name, put_client_metadata_names(e, entrypoint, formatter, lookups))
+
+          Map.put(
+            acc,
+            name,
+            put_client_metadata_names(e, entrypoint, source, formatter, lookups)
+          )
+
+        other ->
+          raise ArgumentError,
+                "#{inspect(source)}.entrypoint/1 returned #{inspect(other)} for " <>
+                  "#{action_label(entrypoint)}; expected an %AshRpc.Entrypoint{} or nil"
       end
     end)
+  end
+
+  defp action_label(%Manifest.Entrypoint{resource: resource, action: action}),
+    do: "action #{inspect(action.name)} on #{inspect(resource)}"
+
+  defp check_wire_name!(name, _entrypoint, _source) when is_binary(name), do: :ok
+
+  defp check_wire_name!(name, entrypoint, source) do
+    raise ArgumentError,
+          "#{inspect(source)}.entrypoint/1 returned a wire entrypoint name that isn't a string " <>
+            "for #{action_label(entrypoint)}: #{inspect(name)}"
+  end
+
+  # Records of an unexposed resource carry no client names, so every field
+  # of such an entrypoint would be `unknown_field`. A generic action's
+  # resource may be a mere container: what it returns is typed by its
+  # return, whose resources strict exposure governs separately.
+  defp check_exposed!(_wire, %Manifest.Entrypoint{action: %{type: :action}}, _source, _exposed),
+    do: :ok
+
+  defp check_exposed!(%AshRpc.Entrypoint{name: name}, entrypoint, source, exposed) do
+    unless MapSet.member?(exposed, entrypoint.resource) do
+      raise ArgumentError,
+            "wire entrypoint #{inspect(name)} from #{inspect(source)} is on " <>
+              "#{inspect(entrypoint.resource)}, which its exposed_resource?/1 doesn't expose; " <>
+              "expose the resource, or return nil from entrypoint/1"
+    end
+  end
+
+  defp check_exposed_metadata_fields!(%AshRpc.Entrypoint{} = e, entrypoint) do
+    fields = e.exposed_metadata_fields
+
+    unless is_list(fields) do
+      raise ArgumentError,
+            "exposed_metadata_fields of wire entrypoint #{inspect(e.name)} must be a list " <>
+              "of the action's metadata field names, got: #{inspect(fields)}"
+    end
+
+    available = Enum.map(entrypoint.action.metadata || [], & &1.name)
+
+    case Enum.reject(fields, &(&1 in available)) do
+      [] ->
+        :ok
+
+      unknown ->
+        raise ArgumentError,
+              "exposed_metadata_fields of wire entrypoint #{inspect(e.name)} names " <>
+                "#{inspect(unknown)}, which #{action_label(entrypoint)} doesn't have; " <>
+                "its metadata fields are #{inspect(available)}"
+    end
   end
 
   # `AshRpc.LoadRestrictions.normalize/1` reads anything else as `:none` (or
@@ -652,6 +753,8 @@ defmodule AshRpc.Manifest.Decorator do
               "#{inspect(restrictions)}; expected :none, {:allow, tree} or {:deny, tree}, " <>
               "where a tree is an atom, or a list of atoms and {atom, list} pairs"
     end
+
+    check_no_empty_nested_tree!(restrictions, e.name)
   end
 
   defp valid_load_restrictions?(:none), do: true
@@ -659,8 +762,13 @@ defmodule AshRpc.Manifest.Decorator do
   defp valid_load_restrictions?(_other), do: false
 
   defp load_tree?(field) when is_atom(field), do: not is_nil(field)
-  defp load_tree?(entries) when is_list(entries), do: Enum.all?(entries, &load_entry?/1)
+  defp load_tree?(entries) when is_list(entries), do: load_entries?(entries)
   defp load_tree?(_other), do: false
+
+  # Walked by hand: an improper list (`[:a | :b]`) is malformed, not a crash.
+  defp load_entries?([]), do: true
+  defp load_entries?([entry | rest]), do: load_entry?(entry) and load_entries?(rest)
+  defp load_entries?(_improper_tail), do: false
 
   defp load_entry?(field) when is_atom(field), do: not is_nil(field)
 
@@ -668,6 +776,36 @@ defmodule AshRpc.Manifest.Decorator do
     do: load_entry?(field) and load_tree?(nested)
 
   defp load_entry?(_other), do: false
+
+  # `{field, []}` is well-formed but changes meaning quietly: under `:deny` it
+  # denies nothing, under `:allow` it forbids `field` (see
+  # `AshRpc.LoadRestrictions.normalize/1`).
+  defp check_no_empty_nested_tree!({_tag, tree} = restrictions, name) do
+    case empty_nested_path(tree, []) do
+      nil ->
+        :ok
+
+      path ->
+        field = List.last(path)
+
+        raise ArgumentError,
+              "empty nested tree for #{Enum.join(path, ".")} in load_restrictions on wire " <>
+                "entrypoint #{inspect(name)}: #{inspect(restrictions)}; " <>
+                "write #{inspect(field)} instead of #{field}: [] to restrict the field itself"
+    end
+  end
+
+  defp check_no_empty_nested_tree!(:none, _name), do: :ok
+
+  defp empty_nested_path(entries, parents) when is_list(entries) do
+    Enum.find_value(entries, fn
+      {field, []} -> Enum.reverse([field | parents])
+      {field, nested} -> empty_nested_path(nested, [field | parents])
+      _field -> nil
+    end)
+  end
+
+  defp empty_nested_path(_field, _parents), do: nil
 
   @doc """
   Raises `AshRpc.Manifest.UntypedStructError` on the first untyped struct
@@ -758,12 +896,20 @@ defmodule AshRpc.Manifest.Decorator do
     inputs ++ [{"returns", action.returns, "returns"}] ++ records ++ metadata
   end
 
-  defp put_client_metadata_names(%AshRpc.Entrypoint{} = e, entrypoint, formatter, lookups) do
+  defp put_client_metadata_names(%AshRpc.Entrypoint{} = e, entrypoint, source, formatter, lookups) do
     where = "metadata of entrypoint #{inspect(e.name)}"
+
+    overrides =
+      overrides!(
+        e.metadata_field_names,
+        source,
+        "entrypoint/1 (metadata_field_names)",
+        "wire entrypoint #{inspect(e.name)}"
+      )
 
     forward =
       Map.new(e.exposed_metadata_fields, fn field ->
-        {field, Map.get(e.metadata_field_names, field) || client_name!(field, formatter, where)}
+        {field, Map.get(overrides, field) || client_name!(field, formatter, where)}
       end)
 
     check_collisions!(forward, where)
@@ -800,8 +946,46 @@ defmodule AshRpc.Manifest.Decorator do
 
   # ── helpers ───────────────────────────────────────────────────────
 
+  # A mapping source's client-name overrides: atom names to strings. Anything
+  # else could never be matched against a request.
+  defp overrides!(mapping, source, callback, where) do
+    overrides =
+      cond do
+        is_map(mapping) ->
+          mapping
+
+        is_list(mapping) and Enum.all?(mapping, &match?({_, _}, &1)) ->
+          Map.new(mapping)
+
+        true ->
+          raise ArgumentError,
+                "#{inspect(source)}.#{callback} returned #{inspect(mapping)} for #{where}; " <>
+                  "overrides are a map or keyword list of atom names to strings"
+      end
+
+    Enum.each(overrides, fn
+      {field, name} when is_atom(field) and is_binary(name) ->
+        :ok
+
+      {field, name} ->
+        raise ArgumentError,
+              "#{inspect(source)}.#{callback} returned the override " <>
+                "#{inspect(field)} => #{inspect(name)} for #{where}; " <>
+                "overrides map atom names to strings"
+    end)
+
+    overrides
+  end
+
   defp client_name!(field, formatter, where) do
-    case FieldFormatter.format_field_name(field, formatter) do
+    checked_client_name!(field, formatter, where, fn ->
+      FieldFormatter.format_field_name(field, formatter)
+    end)
+  end
+
+  # Runs `format` (which applies `formatter` to `field`) and checks its result.
+  defp checked_client_name!(field, formatter, where, format) do
+    case format.() do
       name when is_binary(name) ->
         name
 

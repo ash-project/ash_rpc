@@ -2,6 +2,89 @@
 #
 # SPDX-License-Identifier: MIT
 
+# Mapping sources for the decoration checks: each delegates to
+# AshRpc.Test.MappingSource and overrides one callback.
+defmodule AshRpc.Manifest.DecoratorTest.Delegating do
+  @moduledoc false
+  defmacro __using__(_opts) do
+    quote do
+      @behaviour AshRpc.MappingSource
+      @base AshRpc.Test.MappingSource
+      def output_formatter, do: @base.output_formatter()
+      def exposed_resource?(r), do: @base.exposed_resource?(r)
+      def field_names(r), do: @base.field_names(r)
+      def argument_names(r, a), do: @base.argument_names(r, a)
+      def type_field_names(t), do: @base.type_field_names(t)
+      def entrypoint(e), do: @base.entrypoint(e)
+      def custom_type_fields(m), do: @base.custom_type_fields(m)
+
+      defoverridable exposed_resource?: 1,
+                     field_names: 1,
+                     argument_names: 2,
+                     type_field_names: 1,
+                     entrypoint: 1
+    end
+  end
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.AtomFieldOverride do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+  def field_names(AshRpc.Test.Post), do: %{title: :heading}
+  def field_names(r), do: @base.field_names(r)
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.StringKeyFieldOverride do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+  def field_names(AshRpc.Test.Post), do: %{"title" => "heading"}
+  def field_names(r), do: @base.field_names(r)
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.AtomArgOverride do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+  def argument_names(AshRpc.Test.Post, :word_count), do: %{text: :body}
+  def argument_names(r, a), do: @base.argument_names(r, a)
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.AtomTypeOverride do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+  def type_field_names(AshRpc.Test.PostStats), do: %{word_count_1: :wordCount1}
+  def type_field_names(t), do: @base.type_field_names(t)
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.StaleFieldOverride do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+  # :gone is not a Post field; its client name is the formatter's name of :title.
+  def field_names(AshRpc.Test.Post), do: %{gone: "title", view_count: "views"}
+  def field_names(r), do: @base.field_names(r)
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.StaleArgOverride do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+  # :gone is not an input of :word_count; it maps to the same client name as :text.
+  def argument_names(AshRpc.Test.Post, :word_count), do: %{text: "body", gone: "body"}
+  def argument_names(r, a), do: @base.argument_names(r, a)
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.UnexposedPost do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+  def exposed_resource?(AshRpc.Test.Post), do: false
+  def exposed_resource?(r), do: @base.exposed_resource?(r)
+end
+
+defmodule AshRpc.Manifest.DecoratorTest.MapEntrypoint do
+  @moduledoc false
+  use AshRpc.Manifest.DecoratorTest.Delegating
+
+  def entrypoint(%Ash.Info.Manifest.Entrypoint{}), do: %{name: "list_posts"}
+end
+
 defmodule AshRpc.Manifest.DecoratorTest do
   use ExUnit.Case, async: true
 
@@ -153,12 +236,28 @@ defmodule AshRpc.Manifest.DecoratorTest do
           {:allow, [author: :name]},
           {:deny, [comments: ["post"]]},
           {:allow, nil},
-          {:deny, [:author], :extra}
+          {:deny, [:author], :extra},
+          {:allow, [:author | :comments]},
+          {:deny, [comments: [:post | :author]]}
         ] do
       assert_raise ArgumentError,
                    ~s(invalid load_restrictions on wire entrypoint "list_posts": #{inspect(bad)}; ) <>
                      "expected :none, {:allow, tree} or {:deny, tree}, where a tree is an atom, " <>
                      "or a list of atoms and {atom, list} pairs",
+                   fn -> decorate_list_posts(load_restrictions: bad) end
+    end
+  end
+
+  test "an empty nested load tree raises, naming the entrypoint and the field" do
+    for {bad, path, field} <- [
+          {{:deny, [comments: []]}, "comments", "comments"},
+          {{:allow, [:author, comments: []]}, "comments", "comments"},
+          {{:allow, [comments: [post: []]]}, "comments.post", "post"}
+        ] do
+      assert_raise ArgumentError,
+                   "empty nested tree for #{path} in load_restrictions on wire entrypoint " <>
+                     ~s("list_posts": #{inspect(bad)}; write :#{field} instead of #{field}: [] ) <>
+                     "to restrict the field itself",
                    fn -> decorate_list_posts(load_restrictions: bad) end
     end
   end
@@ -331,4 +430,219 @@ defmodule AshRpc.Manifest.DecoratorTest do
     assert %{output_formatter: :camel_case} =
              manifest |> Decorator.decorate(NoInputFormatterSource) |> AshRpc.Manifest.ash_rpc()
   end
+
+  describe "mapping-source returns checked at decoration" do
+    alias AshRpc.Manifest.DecoratorTest, as: T
+
+    defp row(name, resource, action, opts \\ []),
+      do: %{
+        resource: resource,
+        action: action,
+        config: %{ash_rpc_test: %{name: name, opts: opts}}
+      }
+
+    defp decorate_rows(rows, source \\ AshRpc.Test.MappingSource, opts \\ []),
+      do: rows |> AshRpc.Test.ManifestBuilder.generate!() |> Decorator.decorate(source, opts)
+
+    test "a field_names/1 override that isn't an atom-to-string pair raises" do
+      for {source, pair} <- [
+            {T.AtomFieldOverride, ~s(:title => :heading)},
+            {T.StringKeyFieldOverride, ~s("title" => "heading")}
+          ] do
+        assert_raise ArgumentError,
+                     "#{inspect(source)}.field_names/1 returned the override #{pair} " <>
+                       "for resource AshRpc.Test.Post; overrides map atom names to strings",
+                     fn -> decorate_rows([row("list_posts", AshRpc.Test.Post, :read)], source) end
+      end
+    end
+
+    test "an argument_names/2 override that isn't a string raises" do
+      assert_raise ArgumentError,
+                   "#{inspect(T.AtomArgOverride)}.argument_names/2 returned the override " <>
+                     ":text => :body for action :word_count on AshRpc.Test.Post; " <>
+                     "overrides map atom names to strings",
+                   fn ->
+                     decorate_rows(
+                       [row("word_count", AshRpc.Test.Post, :word_count)],
+                       T.AtomArgOverride
+                     )
+                   end
+    end
+
+    test "a type_field_names/1 override that isn't a string raises" do
+      assert_raise ArgumentError,
+                   "#{inspect(T.AtomTypeOverride)}.type_field_names/1 returned the override " <>
+                     ":word_count_1 => :wordCount1 for type AshRpc.Test.PostStats; " <>
+                     "overrides map atom names to strings",
+                   fn ->
+                     decorate_rows(
+                       [row("stats_summary", AshRpc.Test.Post, :stats_summary)],
+                       T.AtomTypeOverride
+                     )
+                   end
+    end
+
+    test "a metadata_field_names override that isn't a string raises" do
+      assert_raise ArgumentError,
+                   "AshRpc.Test.MappingSource.entrypoint/1 (metadata_field_names) returned the " <>
+                     ~s(override :meta_1 => :meta1 for wire entrypoint "read_meta"; ) <>
+                     "overrides map atom names to strings",
+                   fn ->
+                     decorate_rows([
+                       row("read_meta", AshRpc.Test.Post, :read_with_metadata,
+                         exposed_metadata_fields: [:meta_1],
+                         metadata_field_names: %{meta_1: :meta1}
+                       )
+                     ])
+                   end
+    end
+
+    test "a field_names/1 override for a name that isn't a field is left out of the reverse map" do
+      m = decorate_rows([row("list_posts", AshRpc.Test.Post, :read)], T.StaleFieldOverride)
+      post = resource(m, AshRpc.Test.Post)
+
+      assert Custom.original_field_name(post, "title") == nil
+      assert Custom.original_field_name(post, "views") == :view_count
+      assert Custom.client_field_names(post)["title"] == :title
+
+      Ash.create!(AshRpc.Test.Post, %{title: "Stale override #{System.unique_integer()}"})
+
+      assert %{"success" => true, "data" => [%{"title" => _} | _]} =
+               AshRpc.run_action(
+                 AshRpc.Test.Profile,
+                 %AshRpc.Context{},
+                 %{"action" => "list_posts", "fields" => ["title"]},
+                 manifest: m
+               )
+    end
+
+    test "an argument_names/2 override for a name that isn't an input is left out of the reverse map" do
+      m =
+        decorate_rows(
+          [row("word_count", AshRpc.Test.Post, :word_count)],
+          T.StaleArgOverride
+        )
+
+      post = resource(m, AshRpc.Test.Post)
+
+      assert Custom.original_argument_name(post, :word_count, "body") == :text
+    end
+
+    test "a metadata_field_names that isn't a map or keyword list raises" do
+      assert_raise ArgumentError,
+                   "AshRpc.Test.MappingSource.entrypoint/1 (metadata_field_names) returned nil " <>
+                     ~s(for wire entrypoint "list_posts"; ) <>
+                     "overrides are a map or keyword list of atom names to strings",
+                   fn ->
+                     decorate_rows([
+                       row("list_posts", AshRpc.Test.Post, :read, metadata_field_names: nil)
+                     ])
+                   end
+    end
+
+    test "a formatter returning a non-string for an action argument name raises" do
+      assert_raise ArgumentError,
+                   "formatter {#{inspect(__MODULE__)}, :nil_for_shape} returned nil for field " <>
+                     ":shape on action :payload on AshRpc.Test.Post; formatters must return a string",
+                   fn ->
+                     decorate_rows(
+                       [row("payload", AshRpc.Test.Post, :payload)],
+                       AshRpc.Test.MappingSource,
+                       output_formatter: {__MODULE__, :nil_for_shape}
+                     )
+                   end
+    end
+
+    test "a formatter raising on an action argument name raises naming the action" do
+      assert_raise ArgumentError,
+                   "formatter {#{inspect(__MODULE__)}, :raise_for_shape} raised while formatting " <>
+                     "field :shape on action :payload on AshRpc.Test.Post: no shape",
+                   fn ->
+                     decorate_rows(
+                       [row("payload", AshRpc.Test.Post, :payload)],
+                       AshRpc.Test.MappingSource,
+                       output_formatter: {__MODULE__, :raise_for_shape}
+                     )
+                   end
+    end
+
+    test "entrypoint/1 returning something other than an entrypoint or nil raises" do
+      assert_raise ArgumentError,
+                   "#{inspect(T.MapEntrypoint)}.entrypoint/1 returned " <>
+                     ~s(%{name: "list_posts"} for action :read on AshRpc.Test.Post; ) <>
+                     "expected an %AshRpc.Entrypoint{} or nil",
+                   fn ->
+                     decorate_rows([row("list_posts", AshRpc.Test.Post, :read)], T.MapEntrypoint)
+                   end
+    end
+
+    test "a wire entrypoint whose name isn't a string raises" do
+      for bad <- [nil, :list_posts] do
+        assert_raise ArgumentError,
+                     "AshRpc.Test.MappingSource.entrypoint/1 returned a wire entrypoint name " <>
+                       "that isn't a string for action :read on AshRpc.Test.Post: #{inspect(bad)}",
+                     fn -> decorate_rows([row(bad, AshRpc.Test.Post, :read)]) end
+      end
+    end
+
+    test "a wire entrypoint on a resource the mapping source doesn't expose raises" do
+      assert_raise ArgumentError,
+                   ~s(wire entrypoint "list_posts" from #{inspect(T.UnexposedPost)} is on ) <>
+                     "AshRpc.Test.Post, which its exposed_resource?/1 doesn't expose; " <>
+                     "expose the resource, or return nil from entrypoint/1",
+                   fn ->
+                     decorate_rows([row("list_posts", AshRpc.Test.Post, :read)], T.UnexposedPost)
+                   end
+    end
+
+    test "a wire generic action may be on an unexposed resource" do
+      m = decorate_rows([row("word_count", AshRpc.Test.Post, :word_count)], T.UnexposedPost)
+
+      assert %AshRpc.Entrypoint{action: :word_count} =
+               AshRpc.Manifest.entrypoint_lookup(m)["word_count"]
+    end
+
+    test "an entrypoint the mapping source serves off the wire may be on an unexposed resource" do
+      m =
+        decorate_rows(
+          [%{resource: AshRpc.Test.Post, action: :read, config: %{}}],
+          T.UnexposedPost
+        )
+
+      assert AshRpc.Manifest.entrypoint_lookup(m) == %{}
+    end
+
+    test "exposed_metadata_fields naming metadata the action doesn't have raises" do
+      assert_raise ArgumentError,
+                   ~s(exposed_metadata_fields of wire entrypoint "read_meta" names [:nope, :other], ) <>
+                     "which action :read_with_metadata on AshRpc.Test.Post doesn't have; its " <>
+                     "metadata fields are [:total_score, :meta_1, :is_cached?, :breakdown, :extra]",
+                   fn ->
+                     decorate_rows([
+                       row("read_meta", AshRpc.Test.Post, :read_with_metadata,
+                         exposed_metadata_fields: [:meta_1, :nope, :other]
+                       )
+                     ])
+                   end
+    end
+
+    test "exposed_metadata_fields that isn't a list raises" do
+      assert_raise ArgumentError,
+                   ~s(exposed_metadata_fields of wire entrypoint "read_meta" must be a list ) <>
+                     "of the action's metadata field names, got: nil",
+                   fn ->
+                     decorate_rows([
+                       row("read_meta", AshRpc.Test.Post, :read_with_metadata,
+                         exposed_metadata_fields: nil
+                       )
+                     ])
+                   end
+    end
+  end
+
+  def nil_for_shape(:shape), do: nil
+  def nil_for_shape(name), do: AshRpc.FieldFormatter.format_field_name(name, :camel_case)
+
+  def raise_for_shape(:shape), do: raise("no shape")
+  def raise_for_shape(name), do: AshRpc.FieldFormatter.format_field_name(name, :camel_case)
 end

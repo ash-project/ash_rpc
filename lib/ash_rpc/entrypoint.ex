@@ -21,14 +21,16 @@ defmodule AshRpc.Entrypoint do
 
   ## Fields
 
-    * `name` — the wire action name, matched against the `action` param.
-      Unique: two wire entrypoints with one name raise `ArgumentError` at
-      decoration.
+    * `name` — the wire action name (a string), matched against the `action`
+      param. Unique: two wire entrypoints with one name raise `ArgumentError`
+      at decoration, as does a name that isn't a string.
     * `domain` (`nil`) — passed as `domain:` to every Ash call the request
       makes, and given to the profile's `c:AshRpc.Profile.error_handler/1`
       and `c:AshRpc.Profile.show_raised_errors?/1`.
     * `resource`, `action` — the manifest entrypoint's resource and action
-      name.
+      name. A wire entrypoint on a resource the mapping source doesn't expose
+      raises `ArgumentError` at decoration, unless its action is a generic
+      action.
     * `read_action` (`nil`, the primary read) — the read that finds an update
       or destroy's target record.
     * `get?` (`false`) — a read returns one record instead of a list.
@@ -44,9 +46,11 @@ defmodule AshRpc.Entrypoint do
     * `load_restrictions` (`:none`) — `{:allow, tree}` or `{:deny, tree}`,
       where `tree` is a `t:load_tree/0` (see Load restrictions below).
     * `exposed_metadata_fields` (`[]`) — the action metadata fields the client
-      may request with `metadataFields`.
-    * `metadata_field_names` (`%{}`) — client-name overrides for those fields;
-      the others use the output formatter.
+      may request with `metadataFields`. Decoration raises `ArgumentError`
+      when it isn't a list of the action's metadata names.
+    * `metadata_field_names` (`%{}`) — client-name overrides for those fields
+      (atoms to strings, checked at decoration); the others use the output
+      formatter.
     * `client_metadata_field_names` (`%{}`) — written by the decorator, which
       overwrites any value; mapping sources leave it unset. For an entrypoint
       passed with `entrypoint:`, leave it empty and the names come from
@@ -79,13 +83,20 @@ defmodule AshRpc.Entrypoint do
 
   Decoration raises `ArgumentError` for a wire entrypoint whose
   `load_restrictions` is anything other than `:none`, `{:allow, tree}` or
-  `{:deny, tree}` (a single atom also counts as a tree).
+  `{:deny, tree}` (a single atom also counts as a tree), and for an empty
+  nested tree such as `[comments: []]`: it would deny nothing under `:deny`
+  and forbid `comments` under `:allow`. Write `:comments` to restrict the
+  field itself.
   """
 
   @typedoc """
-  Field names, nested as `{field, load_tree}`, for `load_restrictions`.
+  Field names, nested as `{field, [entry]}`, for `load_restrictions`. A
+  single field name is a tree too, at the top level only.
   """
-  @type load_tree :: [atom() | {atom(), load_tree()}]
+  @type load_tree :: atom() | [load_entry()]
+
+  @typedoc "One entry of a `t:load_tree/0`: a field name, or a field and the entries under it."
+  @type load_entry :: atom() | {atom(), [load_entry()]}
 
   @typedoc "An entrypoint. See the module doc for each field and its default."
   @type t :: %__MODULE__{

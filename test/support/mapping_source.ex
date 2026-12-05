@@ -31,6 +31,7 @@ defmodule AshRpc.Test.MappingSource do
     AshRpc.Test.ProjectMetaDetail,
     AshRpc.Test.ProjectNote,
     AshRpc.Test.SessionLog,
+    AshRpc.Test.SessionOwner,
     AshRpc.Test.Swatch,
     AshRpc.Test.SwatchBox,
     AshRpc.Test.Tag,

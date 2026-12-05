@@ -51,13 +51,17 @@ defmodule AshRpc.MappingSource do
   `c:field_names/1` / `c:argument_names/2` overrides and can be reached
   through relationships. Unexposed embedded resources, and unexposed
   resources an entrypoint takes as a struct input, get formatter-only names.
+  A wire entrypoint (`c:entrypoint/1`) on an unexposed resource raises
+  `ArgumentError` at decoration, unless its action is a generic action.
   """
   @callback exposed_resource?(resource :: module()) :: boolean()
 
   @doc """
   Client-name overrides for an exposed resource's fields and relationships,
   used verbatim; unlisted names use the output formatter. Not called for
-  unexposed resources.
+  unexposed resources. An entry that doesn't map an atom to a string raises
+  `ArgumentError` at decoration; an entry for a name that isn't one of the
+  resource's fields in the manifest is ignored.
   """
   @callback field_names(resource :: module()) :: %{atom() => String.t()}
 
@@ -65,6 +69,8 @@ defmodule AshRpc.MappingSource do
   Client-name overrides for an action's inputs (arguments and accepted
   attributes), used verbatim. They win over a same-named field's client
   name. Called for each manifest entrypoint action of an exposed resource.
+  An entry that doesn't map an atom to a string raises `ArgumentError` at
+  decoration.
   """
   @callback argument_names(resource :: module(), action :: atom()) :: %{atom() => String.t()}
 
@@ -73,16 +79,26 @@ defmodule AshRpc.MappingSource do
   TypedStruct, or the like); unlisted fields use the output formatter. Return
   `nil`, not `%{}`, when the type has none. It is not asked about declared
   custom types, which are named by their field specs. It is called at
-  decoration and, as a fallback, at runtime (see the module doc).
+  decoration and, as a fallback, at runtime (see the module doc). At
+  decoration, an entry that doesn't map an atom to a string raises
+  `ArgumentError`.
   """
   @callback type_field_names(type :: module()) :: %{atom() => String.t()} | nil
 
   @doc """
   Builds the wire contract for one manifest entrypoint, called once for each.
-  Set `resource: e.resource, action: e.action.name` and a unique `name` (a
-  duplicate raises `ArgumentError`). Return `nil` to keep it off the wire. An
-  extension that serves it itself then checks it with
+  Set `resource: e.resource, action: e.action.name` and a unique string
+  `name`. Return `nil` to keep it off the wire. An extension that serves it
+  itself then checks it with
   `AshRpc.Manifest.Decorator.check_untyped_structs!/4`.
+
+  Decoration raises `ArgumentError` for a return that is neither an
+  `%AshRpc.Entrypoint{}` nor `nil`, and for a wire entrypoint whose `name`
+  isn't a string or is taken, whose resource isn't exposed
+  (`c:exposed_resource?/1`) when its action isn't a generic action, whose
+  `load_restrictions` are malformed, whose `exposed_metadata_fields` aren't
+  the action's metadata names, or whose `metadata_field_names` aren't a map
+  (or keyword list) of atoms to strings (see `AshRpc.Entrypoint`).
   """
   @callback entrypoint(Ash.Info.Manifest.Entrypoint.t()) :: AshRpc.Entrypoint.t() | nil
 
