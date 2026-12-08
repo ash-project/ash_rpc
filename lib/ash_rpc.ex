@@ -13,6 +13,8 @@ defmodule AshRpc do
 
     * `run_action/4` runs the action a wire request names.
     * `validate_action/4` checks a wire request without running the action.
+    * `parse_action/4` checks only the request's shape (the stage
+      `run_action/4` runs first), for tests and tooling.
     * `error_response/3` and `failure_response/3` build the same failure
       response for errors raised outside a request, for example in the
       endpoint's own auth step.
@@ -153,6 +155,48 @@ defmodule AshRpc do
 
         {:error, reason} ->
           parse_error_response(runtime, reason, params, opts)
+      end
+    end)
+  end
+
+  @doc """
+  Checks the shape of the request in `params`, the first stage of
+  `run_action/4`, and returns the response map. Nothing is built or run.
+
+  Takes the same `source`, `params` and options as `run_action/4`, and raises
+  the same `ArgumentError`. It resolves the entrypoint and reports the errors
+  in the request itself exactly as `run_action/4` reports them: the `action`
+  name, the param types, the `tenant` param, `input` keys (not their values),
+  `fields` (required where `run_action/4` requires it, unlike
+  `validate_action/4`), `page`, `getBy`, `identity` and `metadataFields`,
+  and whether `filter` and `sort` are allowed at all.
+
+  Returns `%{"success" => true}`, with no `data`, or the failure response
+  `run_action/4` returns for the same request. A success means the request
+  gets past that stage; `run_action/4` can still fail, on input values
+  (which `validate_action/4` checks), on what is inside a `filter` or `sort`
+  value (an unknown or unsortable name, a bad filter value: those become
+  errors on the Ash query, as in `validate_action/4`), on authorization or on
+  data.
+
+  Meant for checking that a client's request shapes agree with the runtime,
+  for example that each field selection a generated client allows is
+  accepted:
+
+      AshRpc.parse_action(MyApp.RpcProfile, %AshRpc.Context{}, %{
+        "action" => "list_posts",
+        "fields" => ["id", "noSuchField"]
+      })
+      #=> %{"success" => false, "errors" => [%{"type" => "unknown_field", …}]}
+  """
+  @spec parse_action(module(), source(), term(), opts()) :: map()
+  def parse_action(profile, source, params, opts \\ []) do
+    runtime = Runtime.new(profile, opts)
+
+    rescuing(runtime, fn ->
+      case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
+        {:ok, request} -> Pipeline.format_output(%{success: true}, request)
+        {:error, reason} -> parse_error_response(runtime, reason, params, opts)
       end
     end)
   end
