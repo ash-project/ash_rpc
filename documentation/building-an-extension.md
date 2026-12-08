@@ -265,8 +265,9 @@ AshRpc.Case.snake_to_camel_case(:view_count)
   selection (`AshRpc.RequestedFieldsProcessor` and requests), so load only
   what the client may see before formatting a record.
 - `AshRpc.Introspection` also answers pagination and metadata questions
-  about an action, and the filter rules a client generator must follow
-  (`filter_value_kind/2`, `filter_operator_allowed?/3`).
+  about an action, and the filter and sort rules a client generator must
+  follow (`filter_value_kind/2`, `filter_operator_allowed?/3`,
+  `sort_field_status/3`, `sortable_field?/3`).
 - `AshRpc.Manifest` and `AshRpc.Manifest.Custom` read what decoration wrote:
   entrypoints, lookups, client names of resources and types.
 - `AshRpc.FieldFormatter` formats a single name with a formatter.
@@ -289,6 +290,10 @@ end
 
 - `AshRpc.validate_action/4` checks a request without running it. It can
   succeed where `run_action/4` fails (see its docs), so test both.
+- `AshRpc.parse_action/4` runs only the request's first stage and returns
+  the errors `run_action/4` would give for its shape (field selection,
+  input keys, params). Use it to check that the requests a generated client
+  allows are the ones the runtime accepts, without running actions.
 - To vary the output formatter, decorate a fresh manifest with
   `output_formatter:`, or call `AshRpc.Manifest.redecorate/2` (which
   re-applies only that option), and pass it as the `:manifest` option.

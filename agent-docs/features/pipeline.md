@@ -22,6 +22,7 @@ is in [field selection](field-selection.md), value formatting in stage 4 is in
 |----------|---------|
 | `AshRpc.run_action(profile, source, params, opts \\ [])` | Full four-stage run |
 | `AshRpc.validate_action(profile, source, params, opts \\ [])` | Stage 1 plus native validation; nothing executes |
+| `AshRpc.parse_action(profile, source, params, opts \\ [])` | Stage 1 only, in run mode (`fields` required as in `run_action`); `%{"success" => true}` or `run_action`'s failure response. For tests and tooling that check a client's request shapes (`test/parse_action_test.exs`) |
 | `AshRpc.error_response(profile, reason, opts \\ [])`, `AshRpc.failure_response(profile, errors, opts \\ [])` | Failure envelopes for a pipeline reason / prebuilt error maps (see [errors](errors.md)) |
 
 - `source` is a `Plug.Conn`, a `Phoenix.Socket` or an `%AshRpc.Context{}`.
@@ -224,7 +225,7 @@ passes through untouched (`ValueFormatter` leaves an unconstrained `:map` and
 | `get_by` | Parsed `getBy` map (internal names), or `nil` |
 | `filter` | Parsed filter (internal names), or `nil` |
 | `sort` | Sort string with internal names, or `nil` |
-| `pagination` | Parsed page map, or `nil` |
+| `pagination` | Parsed page map, `false` (no pagination), or `nil` |
 | `runtime` | The `%AshRpc.Runtime{}` |
 | `show_metadata` | Metadata fields to return (default `[]`) |
 | `query_errors` | Errors found inside the `filter` and `sort` values (default `[]`), added to the query when a read runs (see [Filter](#filter)) |
@@ -451,7 +452,8 @@ empty map or string still counts as present; absent or `nil` never errors.
 | Non-list action (any non-read action, or a read made single by `get?` / `get_by`) with `filter` or `sort` | `filter_not_supported` / `sort_not_supported` | `"unsupported"` |
 | List read, `entrypoint.enable_filter?: false` with `filter` | `filter_not_supported` | `"disabled"` |
 | List read, `entrypoint.enable_sort?: false` with `sort` | `sort_not_supported` | `"disabled"` |
-| `page` on a non-list action, or on a read without pagination | `pagination_not_supported` | `"unsupported"` |
+| `page` on a non-list action, or a `page` map on a read without pagination | `pagination_not_supported` | `"unsupported"` |
+| `"page": false` on a read whose pagination is `required?` | `pagination_required` | none |
 
 - `details.reason` is always a string; the pipeline reason tuple keeps the atom.
 - Filter is checked before sort, so a request breaking both reports only
@@ -475,6 +477,14 @@ Allowed keys are `limit`, `offset`, `count`, `after`, `before`
 - A bare `limit` on a read that allows both offset and keyset pagination
   follows `config :ash, :default_page_type`: `:keyset` gives a keyset page
   (`test/default_page_type_test.exs`).
+- `"page": false` turns pagination off: `Ash.Query.page(query, false)`, so
+  the result is a plain list even on a read with `paginate_by_default?`
+  (fixture `list_comments_paged_by_default`). It is accepted on any list
+  read, a no-op where the action has no pagination, and is
+  `pagination_required` where pagination is `required?`
+  (`list_comments_page_required`). Only the top-level `page` takes `false`;
+  a nested envelope's `page` must be a map. Tests: `test/filter_sort_test.exs`
+  `describe "page: false"`.
 - Bare top-level `limit` / `offset` without `page` are ignored and the result
   is a plain list ("top-level limit/offset without page are ignored and return
   a plain list").

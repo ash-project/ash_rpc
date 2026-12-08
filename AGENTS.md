@@ -103,7 +103,7 @@ formatter.
 
 | Purpose | Location |
 |---------|----------|
-| **Public API** | `lib/ash_rpc.ex` (`run_action/4`, `validate_action/4`, `error_response/3`, `failure_response/3`) |
+| **Public API** | `lib/ash_rpc.ex` (`run_action/4`, `validate_action/4`, `parse_action/4`, `error_response/3`, `failure_response/3`) |
 | **Behaviours** | `lib/ash_rpc/profile.ex`, `lib/ash_rpc/mapping_source.ex`, `lib/ash_rpc/error_handler.ex`, `lib/ash_rpc/default_error_handler.ex` (the default `error_handler/1` result) |
 | **Runtime / entrypoint / context / request** | `lib/ash_rpc/runtime.ex`, `entrypoint.ex`, `context.ex`, `request.ex` |
 | **Manifest decoration** | `lib/ash_rpc/manifest/decorator.ex` (pure: manifest in, manifest out) |
@@ -193,7 +193,7 @@ in step with `lib/` and the `test/support/` wiring.
 | Working On | See Documentation | Test Files |
 |------------|-------------------|------------|
 | **MappingSource, decoration, entrypoints, client names, formatters** | [features/decoration.md](agent-docs/features/decoration.md) | `test/manifest/decorator_test.exs`, `test/manifest/custom_test.exs`, `test/manifest/custom_types_test.exs`, `test/custom_type_fields_test.exs`, `test/manifest/redecorate_test.exs`, `test/untyped_struct_test.exs`, `test/entrypoint_test.exs`, `test/runtime_test.exs`, `test/profile_test.exs`, `test/unexposed_embedded_test.exs` |
-| **Pipeline stages, validation, transports, tenant, filter/sort/page, get actions** | [features/pipeline.md](agent-docs/features/pipeline.md) | `test/run_action_test.exs`, `test/validation_test.exs`, `test/context_test.exs`, `test/plug_test.exs`, `test/channel_test.exs`, `test/multitenancy_test.exs`, `test/filter_sort_test.exs`, `test/structured_filter_test.exs`, `test/get_actions_test.exs` |
+| **Pipeline stages, validation, transports, tenant, filter/sort/page, get actions** | [features/pipeline.md](agent-docs/features/pipeline.md) | `test/run_action_test.exs`, `test/validation_test.exs`, `test/parse_action_test.exs`, `test/context_test.exs`, `test/plug_test.exs`, `test/channel_test.exs`, `test/multitenancy_test.exs`, `test/filter_sort_test.exs`, `test/structured_filter_test.exs`, `test/get_actions_test.exs` |
 | **Field selection, calculations, aggregates, nested query options, unions, load restrictions** | [features/field-selection.md](agent-docs/features/field-selection.md) | `test/field_selector_test.exs`, `test/untyped_struct_test.exs`, `test/typed_field_selection_test.exs`, `test/calculations_test.exs`, `test/aggregates_test.exs`, `test/nested_query_opts_test.exs`, `test/default_page_type_test.exs`, `test/load_restrictions_test.exs`, `test/result_output_test.exs`, `test/result_processor_test.exs`, `test/type_classification_test.exs`, `test/union_output_test.exs`, `test/keyword_tuple_test.exs`, `test/typed_struct_test.exs`, `test/generic_returns_test.exs`, `test/embedded_resources_test.exs`, `test/field_extractor_test.exs` |
 | **Value/input formatting, declared-only output, union input, unconstrained maps, name mapping, client-name resolution** | [features/formatting.md](agent-docs/features/formatting.md) | `test/value_formatter_test.exs`, `test/declared_output_test.exs`, `test/field_formatter_test.exs`, `test/field_name_translation_test.exs`, `test/union_input_test.exs`, `test/unconstrained_map_test.exs`, `test/complex_input_test.exs`, `test/client_names_test.exs`, `test/filter_input_test.exs` |
 | **Action metadata** | [features/action-metadata.md](agent-docs/features/action-metadata.md) | `test/action_metadata_test.exs` |
@@ -248,7 +248,7 @@ in step with `lib/` and the `test/support/` wiring.
   `allow_resource?: false` for places that don't accept resources.
 
 ### RPC Pipeline (Four Stages)
-Entry points are `AshRpc.run_action/4` and `AshRpc.validate_action/4` (profile, conn/socket/`%AshRpc.Context{}`, params, opts).
+Entry points are `AshRpc.run_action/4`, `AshRpc.validate_action/4` and `AshRpc.parse_action/4` (profile, conn/socket/`%AshRpc.Context{}`, params, opts).
 1. **parse_request**: resolve the `AshRpc.Entrypoint` (from `params["action"]`
    or the `entrypoint:` option), apply the `tenant` param, validate params,
    atomize and select fields, build the extraction template
@@ -256,7 +256,8 @@ Entry points are `AshRpc.run_action/4` and `AshRpc.validate_action/4` (profile, 
 3. **process_result**: apply field selection using the template
 4. **format_output**: format values and keys for the client
 
-`validate_action` stops after stage 1 and runs `AshRpc.Validation`.
+`validate_action` stops after stage 1 and runs `AshRpc.Validation`;
+`parse_action` stops after stage 1, for tests and tooling that check request shapes.
 Validation is native (no AshPhoenix). Missing inputs produce `required`,
 bad argument casts produce `invalid_argument`, and atomic validations on
 update/destroy only run during `run_action`.
@@ -334,7 +335,8 @@ A handler that raises, throws or returns neither a plain map nor `nil` (a struct
 | `invalid_filter_value` | An `in` given a non-list, a value an operator's own type can't cast (`isNil` takes a boolean, `contains` a string), or a value the field's type can't cast (`["a"]` for a string, `"abc"` for an integer); `path` ends at the operator, `details.expected` says what it takes. With `path` `["filter"]` and no `details.expected`: a value Ash itself rejected | Send a value of the shape the operator takes |
 | `unsortable_field` | A sort on a relationship, on a calculation with required arguments, or on a field the manifest marks unsortable (`details.reason`) | Sort on an attribute, aggregate or argument-free calculation |
 | `filter_not_supported` / `sort_not_supported` | `details.reason` `disabled`: the entrypoint sets `enable_filter?`/`enable_sort?: false`. `unsupported`: the param is on a non-list action (a `get?`/`get_by` entrypoint or a non-read action) or the relationship isn't filterable/sortable | Remove the param, or flip the entrypoint flag |
-| `pagination_not_supported` | `page` on a non-list action or an action without pagination, or nested `page` on a relationship whose read action has no pagination | Add pagination to that read action, or use bare `limit`/`offset` |
+| `pagination_not_supported` | `page` on a non-list action, a `page` map on an action without pagination, or nested `page` on a relationship whose read action has no pagination | Add pagination to that read action, or use bare `limit`/`offset` |
+| `pagination_required` | `"page": false` on an action whose pagination is `required?` | Send a page map, or leave `page` out |
 | `invalid_calculation_argument` | A calculation argument value its type rejects, or a missing required one (field selection `args`, from Ash; or a filter `input`, checked by ash_rpc, sent or not); `path` ends at the calculation's `args` / `input` | Send a value of the argument's type |
 | `load_not_allowed` / `load_denied` | Requested field is outside the entrypoint's `{:allow, …}` list, or inside its `{:deny, …}` list | Change `load_restrictions` on the entrypoint (see `agent-docs/features/field-selection.md`) |
 | `invalid_union_input` "must be a map" | Bare value for a union input. `path` locates the union value (input keys as sent and array indexes), and the error is collected with the request's other input errors (`unknown_input`) | Wrap it: `%{"member_name" => value}` |

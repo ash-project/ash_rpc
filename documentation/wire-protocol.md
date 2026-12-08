@@ -35,7 +35,7 @@ The params are a JSON object; anything else (a string, a list, `null`) is
 | `getBy` | A map of the entrypoint's `get_by` fields | Reads with `get_by` |
 | `filter` | A filter (see below) | List reads |
 | `sort` | A sort string or a list of them | List reads |
-| `page` | `limit`, `offset`, `count`, `after`, `before` | Paginated list reads |
+| `page` | `limit`, `offset`, `count`, `after`, `before`; or `false` | Paginated list reads; `false` on any list read |
 | `tenant` | A string or an integer (anything else, `true` and `false` included, is `invalid_tenant_type`); overrides the transport's tenant | Any |
 | `metadataFields` | A list of action metadata field names | Entrypoints that expose metadata |
 
@@ -139,6 +139,13 @@ ascending, and `-` descending. `++` sorts ascending with `nil`s first, and `--` 
 Without `page`, Ash decides: a read whose pagination is required, or that
 paginates by default, still returns a page, and any other read returns a
 plain list.
+
+`"page": false` asks for a plain list: it turns off pagination that isn't
+required, including a read that paginates by default. It is accepted on any
+list read (a read without pagination already returns a list). On a read whose
+pagination is required it is `pagination_required`. A client that always
+sends `page`, as a map or `false`, always knows which shape comes back. Only
+the top-level `page` takes `false`.
 
 ## Single records
 
