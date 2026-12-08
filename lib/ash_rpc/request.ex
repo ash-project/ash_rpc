@@ -27,7 +27,7 @@ defmodule AshRpc.Request do
           get_by: map() | nil,
           filter: map() | nil,
           sort: String.t() | nil,
-          pagination: map() | nil,
+          pagination: map() | false | nil,
           show_metadata: list(atom()),
           query_errors: [Exception.t()],
           runtime: AshRpc.Runtime.t(),

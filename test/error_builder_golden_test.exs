@@ -1089,7 +1089,8 @@ defmodule AshRpc.ErrorBuilderGoldenTest do
       "errors" => [
         %{
           "details" => %{
-            "expected" => "Map with pagination parameters (limit, offset, before, after, etc.)"
+            "expected" =>
+              "Map with pagination parameters (limit, offset, before, after, etc.), or false for no pagination"
           },
           "fields" => [],
           "message" => "Invalid pagination parameter format",
@@ -1116,6 +1117,25 @@ defmodule AshRpc.ErrorBuilderGoldenTest do
           "shortMessage" => "Load denied",
           "type" => "load_denied",
           "vars" => %{"fields" => "secret"}
+        }
+      ],
+      "success" => false
+    },
+    "pagination_required" => %{
+      "errors" => [
+        %{
+          "details" => %{
+            "hint" =>
+              "This error is most likely happening because the generated client used is not up to date with the running backend. Check that you are using the latest generated client, and/or that it has been regenerated after the last backend changes.",
+            "suggestion" =>
+              "Send a page map such as {\"limit\": 10}, or leave page out for the action's default page"
+          },
+          "fields" => [],
+          "message" => "This action requires pagination, so page can't be false",
+          "path" => ["page"],
+          "shortMessage" => "Pagination required",
+          "type" => "pagination_required",
+          "vars" => %{}
         }
       ],
       "success" => false

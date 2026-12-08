@@ -69,6 +69,10 @@ defmodule AshRpc.Test.Comment do
       pagination offset?: true, required?: true, default_limit: 5
     end
 
+    read :paged_by_default do
+      pagination offset?: true, required?: false, paginate_by_default?: true, default_limit: 2
+    end
+
     read :rated do
       argument :min_rating, :integer, allow_nil?: false
       filter expr(rating >= ^arg(:min_rating))

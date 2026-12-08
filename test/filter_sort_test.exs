@@ -1170,6 +1170,82 @@ defmodule AshRpc.FilterSortTest do
     end
   end
 
+  describe "page: false" do
+    setup do
+      post = Ash.create!(Post, %{title: "Paged"})
+
+      for body <- ["a", "b", "c"],
+          do: Ash.create!(Comment, %{body: body, rating: 1, post_id: post.id})
+
+      :ok
+    end
+
+    defp comments(params) do
+      list(Map.merge(%{"fields" => ["body"], "sort" => "body"}, params))
+    end
+
+    test "a read that paginates by default returns a page without page, a list with false" do
+      assert %{"results" => [_, _], "hasMore" => true} =
+               comments(%{"action" => "list_comments_paged_by_default"})
+
+      assert [%{"body" => "a"}, %{"body" => "b"}, %{"body" => "c"}] =
+               comments(%{"action" => "list_comments_paged_by_default", "page" => false})
+    end
+
+    test "on a read with optional pagination it is a list, as without page" do
+      assert [_, _, _] = comments(%{"action" => "list_comments", "page" => false})
+    end
+
+    test "on a list read without pagination it is a list" do
+      Ash.create!(AshRpc.Test.Author, %{name: "Ada", is_active?: true})
+
+      assert %{"success" => true, "data" => [%{"name" => "Ada"}]} =
+               AshRpc.run_action(@profile, ctx(), %{
+                 "action" => "list_authors_by_activity",
+                 "input" => %{"onlyActive" => true},
+                 "fields" => ["name"],
+                 "page" => false
+               })
+    end
+
+    test "on a read whose pagination is required it is pagination_required" do
+      params = %{"action" => "list_comments_page_required", "fields" => ["body"], "page" => false}
+
+      assert run_error(params) == %{
+               "type" => "pagination_required",
+               "message" => "This action requires pagination, so page can't be false",
+               "shortMessage" => "Pagination required",
+               "vars" => %{},
+               "fields" => [],
+               "path" => ["page"],
+               "details" => %{
+                 "hint" => @profile.stale_client_hint(),
+                 "suggestion" =>
+                   "Send a page map such as {\"limit\": 10}, or leave page out for the action's default page"
+               }
+             }
+    end
+
+    test "on a get? entrypoint or a non-read it is unsupported" do
+      for params <- [
+            %{"action" => "get_post", "fields" => ["title"], "page" => false},
+            %{
+              "action" => "create_post",
+              "input" => %{"title" => "x"},
+              "fields" => ["id"],
+              "page" => false
+            }
+          ] do
+        assert error_types(params) == ["pagination_not_supported"], inspect(params)
+      end
+    end
+
+    test "true is still invalid_pagination" do
+      assert error_types(%{"action" => "list_posts", "fields" => ["title"], "page" => true}) ==
+               ["invalid_pagination"]
+    end
+  end
+
   describe "strict client names" do
     setup do
       seed_posts()

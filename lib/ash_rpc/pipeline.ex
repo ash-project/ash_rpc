@@ -789,6 +789,20 @@ defmodule AshRpc.Pipeline do
 
   defp validate_top_level_page(nil, _list_read?, _action), do: :ok
 
+  # `false` turns off a pagination that isn't required: a list, never a page.
+  defp validate_top_level_page(false, list_read?, action) do
+    cond do
+      not list_read? ->
+        {:error, {:pagination_not_supported, :top_level, :unsupported}}
+
+      Introspection.action_requires_pagination?(action) ->
+        {:error, {:pagination_required, :top_level}}
+
+      true ->
+        :ok
+    end
+  end
+
   defp validate_top_level_page(_present, list_read?, action) do
     if list_read? and Introspection.action_supports_pagination?(action) do
       :ok
@@ -801,6 +815,9 @@ defmodule AshRpc.Pipeline do
     case params[:page] do
       nil ->
         {:ok, nil}
+
+      false ->
+        {:ok, false}
 
       page when is_map(page) ->
         {parsed, misses} = resolve_keys(page, &ClientNames.vocabulary(runtime, :page, &1))
@@ -1001,8 +1018,11 @@ defmodule AshRpc.Pipeline do
   defp apply_sort(query, nil), do: query
   defp apply_sort(query, sort), do: Ash.Query.sort_input(query, sort)
 
-  defp apply_pagination(query, nil), do: Ash.Query.page(query, nil)
-  defp apply_pagination(query, page), do: Ash.Query.page(query, Map.to_list(page))
+  # `nil` lets Ash decide; `false` turns pagination off.
+  defp apply_pagination(query, page) when is_map(page),
+    do: Ash.Query.page(query, Map.to_list(page))
+
+  defp apply_pagination(query, page), do: Ash.Query.page(query, page)
 
   defp format_output_data(%{success: true, data: result_data} = result, formatter, request) do
     {actual_data, metadata} =

@@ -106,6 +106,8 @@ defmodule AshRpc.Test.ManifestBuilder do
     # Nested query options and pagination
     {"create_comment", AshRpc.Test.Comment, :create},
     {"list_comments", AshRpc.Test.Comment, :read},
+    {"list_comments_paged_by_default", AshRpc.Test.Comment, :paged_by_default},
+    {"list_comments_page_required", AshRpc.Test.Comment, :default_limited},
     {"create_tag", AshRpc.Test.Tag, :create},
     {"create_post_tag", AshRpc.Test.PostTag, :create},
     {"update_post_tag", AshRpc.Test.PostTag, :update},

@@ -136,10 +136,12 @@ defmodule AshRpc.ErrorBuilder do
     sent where the entrypoint disables it (`details.reason` `disabled`), or to a
     non-list action or a relationship that isn't filterable/sortable
     (`unsupported`).
-  - `pagination_not_supported` *(hint)*: `page` sent to a non-list action or
-    an action without pagination, or a nested `page` on a relationship whose
-    read action has no pagination.
-  - `invalid_pagination`: `page` is not a map or has unknown keys. *(hint)*
+  - `pagination_not_supported` *(hint)*: `page` sent to a non-list action, a
+    `page` map to an action without pagination, or a nested `page` on a
+    relationship whose read action has no pagination.
+  - `pagination_required` *(hint)*: `"page": false` on an action whose
+    pagination is required.
+  - `invalid_pagination`: `page` is not a map or `false`, or has unknown keys. *(hint)*
     when a nested relationship `page` is not a map or has keys its pagination
     type rejects.
   - `invalid_query_opts`: a query-option envelope on a field that is not a
@@ -885,7 +887,10 @@ defmodule AshRpc.ErrorBuilder do
       "Invalid pagination parameter format",
       "Invalid pagination",
       vars: %{received: inspect(invalid_value)},
-      details: %{expected: "Map with pagination parameters (limit, offset, before, after, etc.)"}
+      details: %{
+        expected:
+          "Map with pagination parameters (limit, offset, before, after, etc.), or false for no pagination"
+      }
     )
   end
 
@@ -1192,6 +1197,20 @@ defmodule AshRpc.ErrorBuilder do
               "Remove the sort key. Sorting is unavailable because the entrypoint disables it (enable_sort?: false) or the relationship is not sortable?"
           }
         ]
+    )
+  end
+
+  defp build({:pagination_required, :top_level}, ctx) do
+    drift(
+      ctx,
+      "pagination_required",
+      "This action requires pagination, so page can't be false",
+      "Pagination required",
+      path: format_path([:page], ctx.formatter),
+      details: %{
+        suggestion:
+          "Send a page map such as {\"limit\": 10}, or leave page out for the action's default page"
+      }
     )
   end
 

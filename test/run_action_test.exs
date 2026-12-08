@@ -472,7 +472,8 @@ defmodule AshRpc.RunActionTest do
              } = AshRpc.run_action(@profile, ctx(), params)
 
       assert details == %{
-               "expected" => "Map with pagination parameters (limit, offset, before, after, etc.)"
+               "expected" =>
+                 "Map with pagination parameters (limit, offset, before, after, etc.), or false for no pagination"
              }
     end
 

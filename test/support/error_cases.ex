@@ -102,6 +102,7 @@ defmodule AshRpc.Test.ErrorCases do
       {"filter_not_supported_nested", {:filter_not_supported, :posts, :disabled, [:author]}},
       {"sort_not_supported_top_level", {:sort_not_supported, :top_level, :unsupported}},
       {"sort_not_supported_nested", {:sort_not_supported, :posts, :disabled, [:author]}},
+      {"pagination_required", {:pagination_required, :top_level}},
       {"pagination_not_supported_top_level",
        {:pagination_not_supported, :top_level, :unsupported}},
       {"invalid_nested_page", {:invalid_nested_page, :posts, {:unknown_keys, ["x"]}, []}},
