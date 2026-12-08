@@ -132,7 +132,7 @@ defmodule AshRpc.FilterInput do
     {modifier, name} = split_sort_modifier(entry)
 
     with {:ok, field} <- ClientNames.resource_field(rt, resource, name),
-         :ok <- sortable(rt, Map.get(rt.resource_lookup, resource), field, name) do
+         :ok <- sortable(rt, resource, field, name) do
       {:ok, modifier <> Atom.to_string(field)}
     else
       :error -> {:error, no_such_field(resource, name, [:sort])}
@@ -152,39 +152,23 @@ defmodule AshRpc.FilterInput do
 
   # Ash would reject these with internal names in its message. A relationship
   # to a resource the mapping source doesn't expose is unknown, as in filters.
-  defp sortable(rt, %Manifest.Resource{} = res, field, name) do
-    case {Map.get(res.fields, field), Map.get(res.relationships, field)} do
-      {%Manifest.Field{sortable?: false}, _} ->
-        {:error, unsortable(res, name, nil)}
-
-      {%Manifest.Field{kind: :calculation} = calc, _} ->
-        if Enum.any?(calc.arguments || [], &required_argument?/1),
-          do: {:error, unsortable(res, name, :requires_arguments)},
-          else: :ok
-
-      {nil, %Manifest.Relationship{destination: dest}} ->
-        if Custom.exposed?(Map.get(rt.resource_lookup, dest)),
-          do: {:error, unsortable(res, name, :relationship)},
-          else: :error
-
-      _ ->
-        :ok
+  defp sortable(rt, resource, field, name) do
+    case Introspection.sort_field_status(resource, field, rt) do
+      :sortable -> :ok
+      :unknown -> :error
+      {:unsortable, :not_sortable} -> {:error, unsortable(resource, name, nil)}
+      {:unsortable, reason} -> {:error, unsortable(resource, name, reason)}
     end
   end
 
-  defp sortable(_rt, _res, _field, _name), do: :ok
-
-  defp unsortable(res, name, reason),
+  defp unsortable(resource, name, reason),
     do:
       Ash.Error.Query.UnsortableField.exception(
-        resource: res.module,
+        resource: resource,
         field: name,
         reason: reason,
         path: [:sort]
       )
-
-  defp required_argument?(%Manifest.Argument{} = arg),
-    do: arg.allow_nil? == false and not arg.has_default?
 
   # Resource level: field and relationship names, and and/or/not. `path` is
   # where the node sits in the request, keys as sent (for value errors).
@@ -404,7 +388,7 @@ defmodule AshRpc.FilterInput do
 
   defp argument_problem(arg, input) do
     case Map.fetch(input, arg.name) do
-      :error -> if required_argument?(arg), do: :required
+      :error -> if Introspection.required_argument?(arg), do: :required
       {:ok, nil} -> if arg.allow_nil? == false, do: :required
       {:ok, value} -> cast_problem(arg, value)
     end

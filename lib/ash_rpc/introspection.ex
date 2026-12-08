@@ -8,7 +8,8 @@ defmodule AshRpc.Introspection do
                "Pagination and metadata",
                "Type-tree walks",
                "Named types",
-               "Filters"
+               "Filters",
+               "Sorting"
              ]
   @moduledoc """
   Action and type helpers over a decorated `Ash.Info.Manifest`, for ash_rpc's
@@ -36,6 +37,8 @@ defmodule AshRpc.Introspection do
     * Filter rules shared by `AshRpc.FilterInput` and client generators:
       `filter_value_kind/2`, `filter_operator_allowed?/3` and
       `filter_operator_value_type/2`.
+    * Sort rules shared by `AshRpc.FilterInput` and client generators:
+      `sort_field_status/3` and `sortable_field?/3`.
   """
 
   @doc group: "Pagination and metadata"
@@ -1170,4 +1173,87 @@ defmodule AshRpc.Introspection do
 
   def format_input_name(nil, _action_name, input_name, formatter),
     do: AshRpc.FieldFormatter.format_field_name(input_name, formatter)
+
+  @typedoc "Any map with a decorated `:resource_lookup` (an `%AshRpc.Runtime{}` qualifies)."
+  @type resource_lookups :: %{required(:resource_lookup) => map(), optional(atom()) => term()}
+
+  @typedoc "Whether a sort can name a field (`sort_field_status/3`)."
+  @type sort_field_status ::
+          :sortable
+          | {:unsortable, :not_sortable | :requires_arguments | :relationship}
+          | :unknown
+
+  @doc group: "Sorting"
+  @doc """
+  Whether a request's `sort` can name `field` of `resource`, by the rule
+  `AshRpc.FilterInput` applies (on a top-level sort and on a relationship's
+  nested sort). `field` is the internal name; `lookups` needs the decorated
+  `:resource_lookup` (an `%AshRpc.Runtime{}` qualifies).
+
+    * `:sortable`: an attribute, aggregate or calculation without required
+      arguments that the manifest doesn't mark unsortable.
+    * `{:unsortable, reason}`: sent, it fails with `unsortable_field` and
+      `details.reason`. `:not_sortable`, the manifest's `sortable?: false`
+      (sent with no reason); `:requires_arguments`, a calculation with a
+      required argument, which a sort string can't pass; `:relationship`, a
+      relationship to an exposed resource.
+    * `:unknown`: sent, it fails with `unknown_field`. A relationship to a
+      resource the mapping source doesn't expose, or a field the resource
+      doesn't have. A resource the mapping source doesn't expose (decorated
+      or not) can't be sorted, so all its fields are `:unknown`.
+
+  Ash checks more when the query runs: a field whose type the data layer
+  can't sort (an embedded resource on `Ash.DataLayer.Ets`, say) passes here
+  and fails as `unsortable_field` with no reason. The manifest doesn't record
+  that.
+
+      iex> rt = AshRpc.Runtime.from_manifest(AshRpc.Test.ManifestBuilder.manifest())
+      iex> AshRpc.Introspection.sort_field_status(AshRpc.Test.Post, :title, rt)
+      :sortable
+      iex> AshRpc.Introspection.sort_field_status(AshRpc.Test.Post, :excerpt, rt)
+      {:unsortable, :requires_arguments}
+  """
+  @spec sort_field_status(module(), atom(), resource_lookups()) :: sort_field_status()
+  def sort_field_status(resource, field, %{resource_lookup: resource_lookup}) do
+    res = Map.get(resource_lookup, resource)
+
+    if AshRpc.Manifest.Custom.exposed?(res),
+      do: resource_sort_status(res, field, resource_lookup),
+      else: :unknown
+  end
+
+  @doc group: "Sorting"
+  @doc "Whether `sort_field_status/3` is `:sortable`."
+  @spec sortable_field?(module(), atom(), resource_lookups()) :: boolean()
+  def sortable_field?(resource, field, lookups),
+    do: sort_field_status(resource, field, lookups) == :sortable
+
+  defp resource_sort_status(res, field, resource_lookup) do
+    case {Map.get(res.fields, field), Map.get(res.relationships, field)} do
+      {%Ash.Info.Manifest.Field{sortable?: false}, _} ->
+        {:unsortable, :not_sortable}
+
+      {%Ash.Info.Manifest.Field{kind: :calculation} = calc, _} ->
+        if Enum.any?(calc.arguments || [], &required_argument?/1),
+          do: {:unsortable, :requires_arguments},
+          else: :sortable
+
+      {%Ash.Info.Manifest.Field{}, _} ->
+        :sortable
+
+      {nil, %Ash.Info.Manifest.Relationship{destination: dest}} ->
+        if AshRpc.Manifest.Custom.exposed?(Map.get(resource_lookup, dest)),
+          do: {:unsortable, :relationship},
+          else: :unknown
+
+      _ ->
+        :unknown
+    end
+  end
+
+  @doc false
+  # A calculation or filter-input argument the caller must send.
+  @spec required_argument?(Ash.Info.Manifest.Argument.t()) :: boolean()
+  def required_argument?(%Ash.Info.Manifest.Argument{} = arg),
+    do: arg.allow_nil? == false and not arg.has_default?
 end

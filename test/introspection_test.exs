@@ -842,4 +842,48 @@ defmodule AshRpc.IntrospectionTest do
                nil
     end
   end
+
+  describe "sort_field_status/3 and sortable_field?/3" do
+    setup do
+      %{rt: AshRpc.Runtime.from_manifest(AshRpc.Test.ManifestBuilder.manifest())}
+    end
+
+    test "attributes, aggregates and argument-free calculations are sortable", %{rt: rt} do
+      for field <- [:title, :view_count, :comment_count, :title_length] do
+        assert Introspection.sort_field_status(AshRpc.Test.Post, field, rt) == :sortable,
+               inspect(field)
+
+        assert Introspection.sortable_field?(AshRpc.Test.Post, field, rt)
+      end
+    end
+
+    test "a calculation with a required argument is unsortable", %{rt: rt} do
+      assert Introspection.sort_field_status(AshRpc.Test.Post, :excerpt, rt) ==
+               {:unsortable, :requires_arguments}
+
+      refute Introspection.sortable_field?(AshRpc.Test.Post, :excerpt, rt)
+    end
+
+    test "a relationship to an exposed resource is unsortable", %{rt: rt} do
+      for field <- [:author, :comments] do
+        assert Introspection.sort_field_status(AshRpc.Test.Post, field, rt) ==
+                 {:unsortable, :relationship}
+      end
+    end
+
+    test "a field the manifest marks unsortable is unsortable", %{rt: rt} do
+      rt = put_in(rt.resource_lookup[AshRpc.Test.Post].fields[:title].sortable?, false)
+
+      assert Introspection.sort_field_status(AshRpc.Test.Post, :title, rt) ==
+               {:unsortable, :not_sortable}
+    end
+
+    test "unknown: a relationship to an unexposed resource, a missing field, an unexposed resource",
+         %{rt: rt} do
+      assert Introspection.sort_field_status(AshRpc.Test.Post, :secrets, rt) == :unknown
+      assert Introspection.sort_field_status(AshRpc.Test.Post, :no_such_field, rt) == :unknown
+      assert Introspection.sort_field_status(AshRpc.Test.Secret, :id, rt) == :unknown
+      refute Introspection.sortable_field?(AshRpc.Test.Post, :secrets, rt)
+    end
+  end
 end
