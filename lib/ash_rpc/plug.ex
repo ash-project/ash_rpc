@@ -24,6 +24,14 @@ if Code.ensure_loaded?(Plug.Conn) do
     `Plug.ErrorHandler` that's a 500. So is a manifest without `custom.ash_rpc`
     decoration (the `ArgumentError` from `AshRpc.run_action/4`).
 
+    An exception raised while handling the request is answered with its
+    failure response, as `AshRpc.run_action/4` returns it, then reraised with
+    its stacktrace, so the app's error reporting (`Plug.ErrorHandler`, Phoenix,
+    `Sentry.PlugCapture`) sees it; they find the response already sent and send
+    no other. It isn't logged here: whatever catches it logs it. Under the
+    profile's `c:AshRpc.Profile.rescue_exceptions?/0` `false`, it propagates
+    before any response is sent.
+
     To pass options such as `:manifest` or `:entrypoint`, call
     `AshRpc.run_action/4` yourself and send its result.
     """
@@ -34,7 +42,7 @@ if Code.ensure_loaded?(Plug.Conn) do
         AshRpc.Plug.run(conn, MyApp.RpcProfile)
     """
     @spec run(Plug.Conn.t(), module()) :: Plug.Conn.t()
-    def run(conn, profile), do: send_json(conn, AshRpc.run_action(profile, conn, conn.params))
+    def run(conn, profile), do: respond(conn, AshRpc.handle_run(profile, conn, conn.params, []))
 
     @doc """
     Checks `conn.params` with `AshRpc.validate_action/4` and sends the response.
@@ -43,7 +51,14 @@ if Code.ensure_loaded?(Plug.Conn) do
     """
     @spec validate(Plug.Conn.t(), module()) :: Plug.Conn.t()
     def validate(conn, profile),
-      do: send_json(conn, AshRpc.validate_action(profile, conn, conn.params))
+      do: respond(conn, AshRpc.handle_validate(profile, conn, conn.params, []))
+
+    defp respond(conn, {:ok, body}), do: send_json(conn, body)
+
+    defp respond(conn, {:raised, body, exception, stacktrace}) do
+      send_json(conn, body)
+      reraise exception, stacktrace
+    end
 
     defp send_json(conn, body) do
       conn

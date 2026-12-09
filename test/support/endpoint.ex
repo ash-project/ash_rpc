@@ -26,3 +26,21 @@ defmodule AshRpc.Test.RpcChannel do
   @impl true
   def join("rpc:" <> _, _payload, socket), do: {:ok, socket}
 end
+
+defmodule AshRpc.Test.RaisingRpcChannel do
+  @moduledoc false
+  use Phoenix.Channel
+  use AshRpc.Channel, profile: AshRpc.Test.ChannelRaisingProfile
+
+  @impl true
+  def join("rpc:" <> _, _payload, socket), do: {:ok, socket}
+end
+
+defmodule AshRpc.Test.NonRescuingRpcChannel do
+  @moduledoc false
+  use Phoenix.Channel
+  use AshRpc.Channel, profile: AshRpc.Test.ChannelNonRescuingProfile
+
+  @impl true
+  def join("rpc:" <> _, _payload, socket), do: {:ok, socket}
+end

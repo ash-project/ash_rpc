@@ -43,6 +43,9 @@ defmodule AshRpc do
   """
   @type opts :: [manifest: Ash.Info.Manifest.t(), entrypoint: AshRpc.Entrypoint.t()]
 
+  @typedoc false
+  @type handled :: {:ok, map()} | {:raised, map(), Exception.t(), Exception.stacktrace()}
+
   @doc """
   Runs the action that `params` names and returns the response map.
 
@@ -73,7 +76,8 @@ defmodule AshRpc do
   context (`error_handler(nil)`, `show_raised_errors?(nil)`, context `%{}`).
   An exception that isn't an Ash error becomes `unknown_error`; with
   `show_raised_errors?(nil)` `true` it keeps that type, and its message is
-  shown.
+  shown. When the profile's `rescue_exceptions?/0` is `false`, it propagates
+  instead, unlogged.
 
   Raises `ArgumentError` when the manifest has no `custom.ash_rpc`
   decoration, and lets an exception from `profile.manifest()` through. Neither
@@ -88,7 +92,15 @@ defmodule AshRpc do
       #=> %{"success" => true, "data" => [%{"id" => "…", "title" => "Hello"}]}
   """
   @spec run_action(module(), source(), map(), opts()) :: map()
-  def run_action(profile, source, params, opts \\ []) do
+  def run_action(profile, source, params, opts \\ []),
+    do: profile |> handle_run(source, params, opts) |> logged()
+
+  @doc false
+  # `run_action/4` without logging: `{:ok, response}`, or
+  # `{:raised, response, exception, stacktrace}` for a rescued exception, so
+  # `AshRpc.Plug` can send the response and reraise.
+  @spec handle_run(module(), source(), map(), opts()) :: handled()
+  def handle_run(profile, source, params, opts) do
     runtime = Runtime.new(profile, opts)
 
     rescuing(runtime, fn ->
@@ -144,7 +156,13 @@ defmodule AshRpc do
       #=> %{"success" => true}
   """
   @spec validate_action(module(), source(), map(), opts()) :: map()
-  def validate_action(profile, source, params, opts \\ []) do
+  def validate_action(profile, source, params, opts \\ []),
+    do: profile |> handle_validate(source, params, opts) |> logged()
+
+  @doc false
+  # `validate_action/4` without logging, as `handle_run/4`.
+  @spec handle_validate(module(), source(), map(), opts()) :: handled()
+  def handle_validate(profile, source, params, opts) do
     runtime = Runtime.new(profile, opts)
     opts = Keyword.put(opts, :validation_mode?, true)
 
@@ -193,12 +211,14 @@ defmodule AshRpc do
   def parse_action(profile, source, params, opts \\ []) do
     runtime = Runtime.new(profile, opts)
 
-    rescuing(runtime, fn ->
+    runtime
+    |> rescuing(fn ->
       case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
         {:ok, request} -> Pipeline.format_output(%{success: true}, request)
         {:error, reason} -> parse_error_response(runtime, reason, params, opts)
       end
     end)
+    |> logged()
   end
 
   @doc """
@@ -246,12 +266,26 @@ defmodule AshRpc do
 
   # The runtime is built before this, so a broken manifest raises from the
   # caller unlogged, and the error response reuses it: `manifest/0` runs once
-  # per request.
+  # per request. Under `rescue_exceptions?/0` `false` nothing is rescued.
   defp rescuing(runtime, fun) do
-    fun.()
-  rescue
-    e ->
-      Logger.error(Exception.format(:error, e, __STACKTRACE__))
-      Pipeline.error_response(runtime, e, nil)
+    if rescue_exceptions?(runtime) do
+      try do
+        {:ok, fun.()}
+      rescue
+        e -> {:raised, Pipeline.error_response(runtime, e, nil), e, __STACKTRACE__}
+      end
+    else
+      {:ok, fun.()}
+    end
+  end
+
+  defp rescue_exceptions?(%Runtime{profile: nil}), do: true
+  defp rescue_exceptions?(%Runtime{profile: profile}), do: profile.rescue_exceptions?()
+
+  defp logged({:ok, response}), do: response
+
+  defp logged({:raised, response, exception, stacktrace}) do
+    Logger.error(Exception.format(:error, exception, stacktrace))
+    response
   end
 end

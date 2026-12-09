@@ -18,6 +18,17 @@ defmodule AshRpc.PlugTest do
     post("/rpc", do: AshRpc.Plug.run(conn, AshRpc.Test.Profile))
   end
 
+  defmodule RaisingRouter do
+    @moduledoc false
+    use Plug.Router
+    use Plug.ErrorHandler
+
+    plug(:match)
+    plug(:dispatch)
+
+    post("/rpc", do: AshRpc.Plug.run(conn, AshRpc.Test.RaisingProfile))
+  end
+
   test "run/2 responds 200 with the JSON envelope" do
     conn =
       AshRpc.Plug.run(
@@ -41,14 +52,61 @@ defmodule AshRpc.PlugTest do
     assert %{"success" => false, "errors" => [_ | _]} = Jason.decode!(conn.resp_body)
   end
 
-  test "pipeline exceptions respond 200 with a wire error" do
-    {conn, _log} =
-      ExUnit.CaptureLog.with_log(fn ->
-        AshRpc.Plug.run(post(%{"action" => %{"not" => "a string"}}), AshRpc.Test.Profile)
-      end)
+  describe "an exception raised while handling the request" do
+    import ExUnit.CaptureLog
 
-    assert conn.status == 200
-    assert %{"success" => false, "errors" => [_ | _]} = Jason.decode!(conn.resp_body)
+    @raising AshRpc.Test.RaisingProfile
+    @raising_message ~r/action :raises_while_handling not found/
+
+    test "is answered with its wire error, then reraised unlogged" do
+      for fun <- [&AshRpc.Plug.run/2, &AshRpc.Plug.validate/2] do
+        log =
+          capture_log(fn ->
+            assert_raise RuntimeError, @raising_message, fn ->
+              fun.(post(AshRpc.Test.RaisingProfiles.raising_request()), @raising)
+            end
+          end)
+
+        refute log =~ "raises_while_handling"
+        assert_received {_ref, {200, headers, body}}
+
+        assert {"content-type", "application/json" <> _} =
+                 List.keyfind(headers, "content-type", 0)
+
+        assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} =
+                 Jason.decode!(body)
+      end
+    end
+
+    test "reaches Plug.ErrorHandler, which sends no second response" do
+      assert_raise Plug.Conn.WrapperError, @raising_message, fn ->
+        RaisingRouter.call(
+          post(AshRpc.Test.RaisingProfiles.raising_request()),
+          RaisingRouter.init([])
+        )
+      end
+
+      assert_received {_ref, {200, _headers, body}}
+      assert %{"success" => false} = Jason.decode!(body)
+      refute_received {_ref, {_status, _headers, _body}}
+    end
+
+    test "propagates before any response under rescue_exceptions? false" do
+      for fun <- [&AshRpc.Plug.run/2, &AshRpc.Plug.validate/2] do
+        log =
+          capture_log(fn ->
+            assert_raise RuntimeError, @raising_message, fn ->
+              fun.(
+                post(AshRpc.Test.RaisingProfiles.raising_request()),
+                AshRpc.Test.NonRescuingProfile
+              )
+            end
+          end)
+
+        refute log =~ "raises_while_handling"
+        refute_received {_ref, {_status, _headers, _body}}
+      end
+    end
   end
 
   test "untyped data Jason can't encode raises, and Plug answers 500" do

@@ -285,7 +285,10 @@ Errors built from pipeline reasons skip both handlers; the errors found inside a
 (`test/errors_test.exs` pins the bypass).
 Exceptions raised during `run_action`/`validate_action` are logged with their
 stacktrace and returned as failures: `unknown_error` for an exception that isn't
-an Ash error, otherwise the type its `AshRpc.Error` impl gives. Building the
+an Ash error, otherwise the type its `AshRpc.Error` impl gives. `AshRpc.Plug`
+sends that failure and then reraises the exception instead of logging it, so
+the app's error reporting sees it; a profile's `rescue_exceptions?/0` `false`
+rescues nothing (`test/plug_test.exs`, `test/channel_test.exs`). Building the
 runtime comes first and isn't rescued: an undecorated manifest or a raising
 `manifest/0` raises, unlogged, and `manifest/0` runs once per request.
 A handler that raises, throws or returns neither a plain map nor `nil` (a struct included) fails closed

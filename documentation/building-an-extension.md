@@ -164,6 +164,12 @@ end
 - `c:AshRpc.Profile.show_raised_errors?/1` and
   `c:AshRpc.Profile.show_policy_breakdowns?/0` expose internals. Enable them
   in development only.
+- `c:AshRpc.Profile.rescue_exceptions?/0` (default `true`) turns an
+  exception raised while handling a request into a failure response.
+  `AshRpc.Plug` sends that response and then reraises the exception, so the
+  app's error reporting still sees it; the channel and the direct calls log
+  it and return the response. When `false`, the exception propagates from
+  every transport instead.
 - `c:AshRpc.Profile.stale_client_hint/0` and
   `c:AshRpc.Profile.action_not_found_suggestion/0` are texts added to request
   errors. The default hint assumes a client generated from the manifest;
@@ -179,7 +185,10 @@ app to define its own.
   tenant and Ash context come from `Ash.PlugHelpers` (`set_actor/2`,
   `set_tenant/2`, `set_context/2`). They always respond 200 with JSON. They
   raise instead for untyped data that Jason can't encode, and for an
-  undecorated manifest.
+  undecorated manifest. An exception raised while handling the request is
+  answered with its failure response and then reraised, so
+  `Plug.ErrorHandler`, Phoenix and error trackers see it without sending a
+  second response (see `c:AshRpc.Profile.rescue_exceptions?/0`).
 - **Phoenix channels.** `use AshRpc.Channel, profile: MyExt.RpcProfile`
   handles the `"run"` and `"validate"` events and replies `{:ok, response}`.
   The actor, tenant and context come from the `:ash_actor`, `:ash_tenant`

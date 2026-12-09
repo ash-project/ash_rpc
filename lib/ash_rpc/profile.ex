@@ -17,11 +17,12 @@ defmodule AshRpc.Profile do
 
     * `error_handler/1` returns `AshRpc.DefaultErrorHandler`.
     * `show_raised_errors?/1` and `show_policy_breakdowns?/0` return `false`.
+    * `rescue_exceptions?/0` returns `true`.
     * `stale_client_hint/0` returns `default_stale_client_hint/0`.
     * `action_not_found_suggestion/0` returns
       `default_action_not_found_suggestion/0`.
 
-  A module that only declares `@behaviour AshRpc.Profile` must define all six.
+  A module that only declares `@behaviour AshRpc.Profile` must define all seven.
 
   `error_handler/1` and `show_raised_errors?/1` receive the entrypoint's
   domain for errors from running or validating the action, including the
@@ -65,6 +66,26 @@ defmodule AshRpc.Profile do
   `"forbidden"`.
   """
   @callback show_policy_breakdowns?() :: boolean()
+
+  @doc """
+  Whether an exception raised while handling a request becomes a wire error.
+
+  When `true` (the default), the client gets a failure response for it
+  (`unknown_error` for an exception that isn't an Ash error), and the
+  exception still reaches the app's own error reporting:
+
+    * `AshRpc.Plug` sends that response, then reraises the exception with its
+      stacktrace, so `Plug.ErrorHandler`, Phoenix and error trackers that
+      wrap the endpoint (such as `Sentry.PlugCapture`) see it. They don't send
+      a second response: the connection is already sent.
+    * `AshRpc.run_action/4`, `AshRpc.validate_action/4`,
+      `AshRpc.parse_action/4` and `AshRpc.Channel` log it with its stacktrace
+      and return the response, so a channel keeps running.
+
+  When `false`, nothing is rescued: the exception propagates from all of
+  them, and a channel process crashes.
+  """
+  @callback rescue_exceptions?() :: boolean()
 
   @doc """
   `details.hint` on request errors that a client generated from an older
@@ -116,6 +137,9 @@ defmodule AshRpc.Profile do
       def show_policy_breakdowns?, do: false
 
       @impl AshRpc.Profile
+      def rescue_exceptions?, do: true
+
+      @impl AshRpc.Profile
       def stale_client_hint, do: AshRpc.Profile.default_stale_client_hint()
 
       @impl AshRpc.Profile
@@ -124,6 +148,7 @@ defmodule AshRpc.Profile do
       defoverridable error_handler: 1,
                      show_raised_errors?: 1,
                      show_policy_breakdowns?: 0,
+                     rescue_exceptions?: 0,
                      stale_client_hint: 0,
                      action_not_found_suggestion: 0
     end

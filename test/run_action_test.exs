@@ -145,6 +145,34 @@ defmodule AshRpc.RunActionTest do
       end
     end
 
+    test "under rescue_exceptions? false they propagate unlogged" do
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4, &AshRpc.parse_action/4] do
+        log =
+          capture_log(fn ->
+            assert_raise RuntimeError, ~r/action :raises_while_handling not found/, fn ->
+              fun.(
+                AshRpc.Test.NonRescuingProfile,
+                ctx(),
+                AshRpc.Test.RaisingProfiles.raising_request(),
+                []
+              )
+            end
+          end)
+
+        refute log =~ "raises_while_handling"
+      end
+    end
+
+    test "parse_action logs them with a stacktrace and returns unknown_error" do
+      {response, log} =
+        with_log(fn ->
+          AshRpc.parse_action(@profile, ctx(), %{}, entrypoint: @missing_entrypoint)
+        end)
+
+      assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} = response
+      assert log =~ "** (RuntimeError) action :not_in_manifest not found on AshRpc.Test.Post"
+    end
+
     test "the manifest is read once for a request that succeeds or fails" do
       for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4],
           params <- [

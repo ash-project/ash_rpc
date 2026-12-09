@@ -19,12 +19,14 @@ if Code.ensure_loaded?(Phoenix.Channel) do
 
     Handles `"run"` and `"validate"`, always replying
     `{:reply, {:ok, result}, socket}`: success or failure is in the body, and
-    an exception while handling the request becomes a wire error. Any other
-    event gets `{:error, %{reason: "Unknown event: …", payload: …}}`. Two
-    things crash the channel instead: a manifest without `custom.ash_rpc`
-    decoration (the `ArgumentError` from `AshRpc.run_action/4`), and untyped
-    data Jason can't encode, since Phoenix encodes the reply in the channel
-    process.
+    an exception while handling the request becomes a wire error, logged with
+    its stacktrace. Any other event gets
+    `{:error, %{reason: "Unknown event: …", payload: …}}`. Three things crash
+    the channel instead: a manifest without `custom.ash_rpc` decoration (the
+    `ArgumentError` from `AshRpc.run_action/4`), untyped data Jason can't
+    encode, since Phoenix encodes the reply in the channel process, and any
+    exception while handling the request under the profile's
+    `c:AshRpc.Profile.rescue_exceptions?/0` `false`.
 
     Actor, tenant and Ash context come from the socket's `:ash_actor`,
     `:ash_tenant` and `:ash_context` assigns; a `tenant` param overrides the

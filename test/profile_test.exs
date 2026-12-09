@@ -19,6 +19,7 @@ defmodule AshRpc.ProfileTest do
     assert Defaults.error_handler(nil) == AshRpc.DefaultErrorHandler
     assert Defaults.show_raised_errors?(AshRpc.Test.Domain) == false
     assert Defaults.show_policy_breakdowns?() == false
+    assert Defaults.rescue_exceptions?() == true
     assert Defaults.stale_client_hint() == AshRpc.Profile.default_stale_client_hint()
 
     assert Defaults.action_not_found_suggestion() ==

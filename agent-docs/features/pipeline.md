@@ -42,10 +42,13 @@ is in [field selection](field-selection.md), value formatting in stage 4 is in
   exception with its stacktrace and return it as an `unknown_error` failure
   response built from that runtime, so a crash inside the pipeline is still a
   wire error (`test/run_action_test.exs` "exceptions raised while handling a
-  request"). An undecorated manifest, or an exception from `manifest/0`,
-  raises from the call itself, unlogged ("an undecorated manifest raises
-  once, without logging it", "the manifest is read once for a request whose
-  handling raises").
+  request"). The profile's `rescue_exceptions?/0` (default `true`) turns this
+  off: under `false` nothing is rescued, and the exception propagates
+  unlogged. `AshRpc.Plug` takes the rescued exception instead of the log
+  line and reraises it after responding (below). An undecorated manifest, or
+  an exception from `manifest/0`, raises from the call itself, unlogged ("an
+  undecorated manifest raises once, without logging it", "the manifest is
+  read once for a request whose handling raises").
 
 ## `AshRpc.Runtime`
 
@@ -287,10 +290,16 @@ plug / phoenix are in the consumer's deps.
 
 - **`AshRpc.Plug.run(conn, profile)` / `validate(conn, profile)`** call the
   entry points with `conn.params` and respond 200 with a JSON body
-  (`test/plug_test.exs` "run/2 responds 200 with the JSON envelope",
-  "pipeline exceptions respond 200 with a wire error"), or raise when untyped
-  data can't be encoded (a 500 under Phoenix or `Plug.ErrorHandler`; "untyped
-  data Jason can't encode raises, and Plug answers 500").
+  (`test/plug_test.exs` "run/2 responds 200 with the JSON envelope"), or
+  raise when untyped data can't be encoded (a 500 under Phoenix or
+  `Plug.ErrorHandler`; "untyped data Jason can't encode raises, and Plug
+  answers 500"). They call `AshRpc.handle_run/4` / `handle_validate/4`
+  (`@doc false`), which return a rescued exception beside its response
+  instead of logging it: the Plug sends the response, then reraises the
+  exception with its stacktrace, so `Plug.ErrorHandler`, Phoenix and error
+  trackers see it and send no second response ("an exception raised while
+  handling the request"). Under the profile's `rescue_exceptions?/0` `false`
+  the exception propagates before any response.
 - **`use AshRpc.Channel, profile: MyExt.RpcProfile`** injects
   `handle_in("run" | "validate", …)`, replying `{:ok, result}`, and a catch-all
   replying `{:error, %{reason: "Unknown event: …", payload: …}}`. Because of the

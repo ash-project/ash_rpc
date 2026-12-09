@@ -21,7 +21,9 @@ Both paths end in `AshRpc.ErrorFormatter`, which applies the output
 formatter's casing. Exceptions raised anywhere inside `AshRpc.run_action/4` or
 `validate_action/4` are rescued and returned as failure responses too, except
 those from building the runtime (an undecorated manifest, a raising
-`manifest/0`), which raise (see [pipeline](pipeline.md)).
+`manifest/0`), which raise (see [pipeline](pipeline.md)). `AshRpc.Plug`
+reraises a rescued exception after sending its response, and a profile's
+`rescue_exceptions?/0` `false` rescues nothing.
 
 ## Wire error shape
 

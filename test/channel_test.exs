@@ -46,11 +46,50 @@ defmodule AshRpc.ChannelTest do
     assert_reply(ref, :ok, %{"success" => false}, @reply_timeout)
   end
 
-  @tag :capture_log
-  test "pipeline exceptions become wire errors without crashing", %{socket: socket} do
-    ref = push(socket, "run", %{"action" => %{"not" => "a string"}})
-    assert_reply(ref, :ok, %{"success" => false, "errors" => [_ | _]}, @reply_timeout)
-    assert Process.alive?(socket.channel_pid)
+  describe "an exception raised while handling the request" do
+    import ExUnit.CaptureLog
+
+    defp join(channel) do
+      {:ok, _, socket} =
+        AshRpc.Test.Socket
+        |> socket("user", %{ash_actor: nil, ash_tenant: nil})
+        |> subscribe_and_join(channel, "rpc:lobby")
+
+      socket
+    end
+
+    test "is logged and replied as a wire error, and the channel keeps running" do
+      socket = join(AshRpc.Test.RaisingRpcChannel)
+
+      log =
+        capture_log(fn ->
+          for event <- ["run", "validate"] do
+            ref = push(socket, event, AshRpc.Test.RaisingProfiles.raising_request())
+
+            assert_reply(
+              ref,
+              :ok,
+              %{"success" => false, "errors" => [%{"type" => "unknown_error"}]},
+              @reply_timeout
+            )
+          end
+        end)
+
+      assert log =~ "action :raises_in_channel not found"
+      assert Process.alive?(socket.channel_pid)
+    end
+
+    @tag :capture_log
+    test "crashes the channel under rescue_exceptions? false" do
+      Process.flag(:trap_exit, true)
+      socket = join(AshRpc.Test.NonRescuingRpcChannel)
+      pid = socket.channel_pid
+
+      push(socket, "run", AshRpc.Test.RaisingProfiles.raising_request())
+
+      assert_receive {:EXIT, ^pid, {%RuntimeError{message: message}, _stacktrace}}, @reply_timeout
+      assert message =~ "action :raises_in_channel not found"
+    end
   end
 
   test "a payload that is not a map is invalid_request_format", %{socket: socket} do

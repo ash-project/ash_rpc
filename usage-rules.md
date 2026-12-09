@@ -22,7 +22,8 @@ no DSL and no code generation. An extension wires it in four steps:
    it once and cache it; a module exporting `manifest/0` serves it.
 3. **Profile**: `use AshRpc.Profile, manifest: MyExt.Manifest`, overriding
    `error_handler/1`, `show_raised_errors?/1`, `show_policy_breakdowns?/0`,
-   `stale_client_hint/0` or `action_not_found_suggestion/0` as needed.
+   `rescue_exceptions?/0`, `stale_client_hint/0` or
+   `action_not_found_suggestion/0` as needed.
 4. **Transport**: `AshRpc.Plug.run/2` / `validate/2` in a controller,
    `use AshRpc.Channel, profile: MyExt.RpcProfile` in a channel, or
    `AshRpc.run_action/4` / `AshRpc.validate_action/4` with an
