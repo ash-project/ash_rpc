@@ -28,7 +28,9 @@ if Code.ensure_loaded?(Plug.Conn) do
     failure response, as `AshRpc.run_action/4` returns it, then reraised with
     its stacktrace, so the app's error reporting (`Plug.ErrorHandler`, Phoenix,
     `Sentry.PlugCapture`) sees it; they find the response already sent and send
-    no other. It isn't logged here: whatever catches it logs it. Under the
+    no other. Its stacktrace isn't logged here: whatever catches it logs it.
+    Only one line is, linking the two: the response's `errorId` with the
+    exception's module and message. Under the
     profile's `c:AshRpc.Profile.rescue_exceptions?/0` `false`, it propagates
     before any response is sent.
 

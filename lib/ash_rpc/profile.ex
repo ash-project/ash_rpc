@@ -71,7 +71,7 @@ defmodule AshRpc.Profile do
   Whether an exception raised while handling a request becomes a wire error.
 
   When `true` (the default), the client gets a failure response for it
-  (`unknown_error` for an exception that isn't an Ash error), and the
+  (`internal_error` for an exception that isn't an Ash error), and the
   exception still reaches the app's own error reporting:
 
     * `AshRpc.Plug` sends that response, then reraises the exception with its

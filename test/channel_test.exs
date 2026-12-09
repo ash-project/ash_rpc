@@ -69,7 +69,7 @@ defmodule AshRpc.ChannelTest do
             assert_reply(
               ref,
               :ok,
-              %{"success" => false, "errors" => [%{"type" => "unknown_error"}]},
+              %{"success" => false, "errors" => [%{"type" => "internal_error"}]},
               @reply_timeout
             )
           end

@@ -40,6 +40,11 @@ defmodule AshRpc.Test.Catalog do
       run AshRpc.Test.MissingPostReactor
     end
 
+    # Raises an exception that isn't an Ash error and has no AshRpc.Error impl.
+    action :raise_unexpected, :string do
+      run fn _input, _context -> raise "catalog index corrupted at shard 7" end
+    end
+
     action :post_ids, {:array, :uuid} do
       run fn _input, _context -> {:ok, Enum.map(Ash.read!(Post), & &1.id)} end
     end

@@ -276,17 +276,19 @@ and finally the profile's `error_handler/1` for the domain. A handler that retur
 `nil` drops the error. Pipeline reasons such as
 `{:action_not_found, …}` become error maps in `ErrorBuilder`; a non-map reason
 with no `ErrorBuilder` clause becomes `internal_error` with an `errorId`, the
-term only logged server-side (a map or struct becomes `unknown_error`, equally
-without the term). Request errors that
+term only logged server-side (so is a map or struct, through the
+`UnknownError` impl). Request errors that
 a stale client could cause carry `details.hint` from the profile's `stale_client_hint/0`,
 and `action_not_found` carries `details.suggestion` from `action_not_found_suggestion/0`.
 Errors built from pipeline reasons skip both handlers; the errors found inside a
 `filter` or `sort` value are Ash errors on the query and reach them
 (`test/errors_test.exs` pins the bypass).
 Exceptions raised during `run_action`/`validate_action` are logged with their
-stacktrace and returned as failures: `unknown_error` for an exception that isn't
-an Ash error, otherwise the type its `AshRpc.Error` impl gives. `AshRpc.Plug`
-sends that failure and then reraises the exception instead of logging it, so
+stacktrace and returned as failures: `internal_error` for an exception that isn't
+an Ash error (wrapped in `UnknownError`, logged under its `errorId`, message never
+sent; `unknown_error` only under `show_raised_errors?`), otherwise the type its
+`AshRpc.Error` impl gives. `AshRpc.Plug` sends that failure and then reraises the
+exception instead of logging its stacktrace, so
 the app's error reporting sees it; a profile's `rescue_exceptions?/0` `false`
 rescues nothing (`test/plug_test.exs`, `test/channel_test.exs`). Building the
 runtime comes first and isn't rescued: an undecorated manifest or a raising

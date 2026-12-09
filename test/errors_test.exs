@@ -584,22 +584,6 @@ defmodule AshRpc.ErrorsTest do
       refute message =~ "bulk update"
     end
 
-    test "a plain exception becomes unknown_error without its message" do
-      assert Errors.to_errors(
-               Runtime.new(AshRpc.Test.Profile),
-               %RuntimeError{message: "database password is hunter2"}
-             ) == [
-               %{
-                 message: "Something went wrong",
-                 short_message: "Unknown error",
-                 type: "unknown_error",
-                 vars: %{},
-                 fields: [],
-                 path: []
-               }
-             ]
-    end
-
     test "a missing tenant is tenant_required, not internal_error" do
       error = Ash.Error.Invalid.TenantRequired.exception(resource: AshRpc.Test.Post)
 
@@ -777,6 +761,90 @@ defmodule AshRpc.ErrorsTest do
 
       assert e.path == []
       assert e.fields == ["isActive"]
+    end
+  end
+
+  # An exception that isn't an Ash error, or a term, reaches the client wrapped
+  # in Ash.Error.Unknown.UnknownError: logged under an error id, sent as
+  # internal_error with only that id.
+  describe "an unexpected exception or term" do
+    defp run_step_error(inner) do
+      Reactor.Error.Invalid.RunStepError.exception(
+        error: inner,
+        step: %Reactor.Step{name: :test_step}
+      )
+    end
+
+    defp unexpected(profile \\ AshRpc.Test.Profile, error, domain \\ nil) do
+      with_log(fn -> Errors.to_errors(Runtime.new(profile), error, domain) end)
+    end
+
+    defp assert_internal_error(response) do
+      assert %{error_id: error_id} = response
+      assert is_binary(error_id)
+
+      assert response == %{
+               message: "Something went wrong. Unique error id: #{error_id}",
+               short_message: "Internal error",
+               type: "internal_error",
+               vars: %{},
+               fields: [],
+               path: [],
+               error_id: error_id
+             }
+
+      error_id
+    end
+
+    test "a RunStepError wrapping a RuntimeError is logged under the id it sends" do
+      {[response], log} =
+        unexpected(run_step_error(RuntimeError.exception("ledger lock held by pid 4711")))
+
+      error_id = assert_internal_error(response)
+      assert log =~ ~r/Error ID: #{error_id}.*RuntimeError.*ledger lock held by pid 4711/s
+    end
+
+    test "a plain RuntimeError is logged under the id it sends" do
+      {[response], log} = unexpected(RuntimeError.exception("database password is hunter2"))
+
+      error_id = assert_internal_error(response)
+      assert log =~ ~r/Error ID: #{error_id}.*RuntimeError.*database password is hunter2/s
+    end
+
+    test "a term inside a RunStepError is logged under the id it sends" do
+      {[response], log} = unexpected(run_step_error({:lock_timeout, "ledger 4711", 3}))
+
+      error_id = assert_internal_error(response)
+      assert log =~ ~r/Error ID: #{error_id}.*\{:lock_timeout, "ledger 4711", 3\}/s
+    end
+
+    test "a RuntimeError raised from a generic action is logged under the id it sends" do
+      {response, log} =
+        with_log(fn ->
+          AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{}, %{
+            "action" => "catalog_raise_unexpected"
+          })
+        end)
+
+      assert %{"success" => false, "errors" => [error]} = response
+      assert %{"type" => "internal_error", "errorId" => error_id} = error
+      assert error["message"] == "Something went wrong. Unique error id: #{error_id}"
+      refute inspect(response) =~ "catalog index corrupted"
+      assert log =~ ~r/Error ID: #{error_id}.*RuntimeError.*catalog index corrupted at shard 7/s
+    end
+
+    test "show_raised_errors? still shows the wrapped message, unlogged" do
+      for error <- [
+            run_step_error(RuntimeError.exception("shown lock held by pid 4711")),
+            RuntimeError.exception("shown lock held by pid 4711")
+          ] do
+        {[response], log} = unexpected(RaisingDetailProfile, error, AshRpc.Test.Domain)
+
+        assert %{type: "unknown_error", short_message: "UnknownError", path: []} = response
+        assert response.message =~ "shown lock held by pid 4711"
+        refute Map.has_key?(response, :error_id)
+        refute log =~ "shown lock held"
+      end
     end
   end
 end

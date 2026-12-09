@@ -74,10 +74,11 @@ defmodule AshRpc do
   An exception raised while handling the request is logged with its
   stacktrace and returned as a failure, handled without a domain or Ash
   context (`error_handler(nil)`, `show_raised_errors?(nil)`, context `%{}`).
-  An exception that isn't an Ash error becomes `unknown_error`; with
-  `show_raised_errors?(nil)` `true` it keeps that type, and its message is
-  shown. When the profile's `rescue_exceptions?/0` is `false`, it propagates
-  instead, unlogged.
+  An exception that isn't an Ash error becomes `internal_error`, with an
+  `errorId` it is also logged under; with `show_raised_errors?(nil)` `true`
+  it is `unknown_error` instead, and its message is shown. When the
+  profile's `rescue_exceptions?/0` is `false`, it propagates instead,
+  unlogged.
 
   Raises `ArgumentError` when the manifest has no `custom.ash_rpc`
   decoration, and lets an exception from `profile.manifest()` through. Neither

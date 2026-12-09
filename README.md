@@ -204,8 +204,9 @@ the error object.
 - `AshRpc.ErrorBuilder` lists the error types ash_rpc returns for a request
   it rejects.
 - An exception raised while handling a request becomes a failure response
-  (`unknown_error` unless it's an Ash error). `AshRpc.Plug` then reraises it,
-  so the app's error reporting sees it; the channel and direct calls log it.
+  (`internal_error` with an `errorId`, logged server-side, unless it's an Ash
+  error). `AshRpc.Plug` then reraises it, so the app's error reporting sees
+  it; the channel and direct calls log it.
   A profile's `rescue_exceptions?/0` returning `false` lets it propagate
   instead.
 

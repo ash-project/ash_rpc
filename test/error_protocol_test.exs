@@ -93,8 +93,9 @@ defmodule AshRpc.ErrorProtocolTest do
     end
   end
 
+  @tag :capture_log
   test "non-exception structs are wrapped as unknown errors and never reach an impl" do
-    assert [%{type: "unknown_error", path: []}] =
+    assert [%{type: "internal_error", path: []}] =
              Errors.to_errors(Runtime.new(AshRpc.Test.Profile), %RaisingStruct{errors: nil})
   end
 
@@ -278,24 +279,18 @@ defmodule AshRpc.ErrorProtocolTest do
              }
     end
 
-    test "a RunStepError wrapping a plain exception is an unknown_error" do
+    @tag :capture_log
+    test "a RunStepError wrapping a plain exception is an internal_error" do
       error =
         Reactor.Error.Invalid.RunStepError.exception(
           error: RuntimeError.exception("something unexpected"),
           step: %Reactor.Step{name: :test_step}
         )
 
-      assert AshRpc.ErrorBuilder.build_error_response(Runtime.new(AshRpc.Test.Profile), error) ==
-               [
-                 %{
-                   message: "Something went wrong",
-                   short_message: "Unknown error",
-                   type: "unknown_error",
-                   vars: %{},
-                   fields: [],
-                   path: []
-                 }
-               ]
+      assert [%{type: "internal_error", error_id: error_id} = response] =
+               AshRpc.ErrorBuilder.build_error_response(Runtime.new(AshRpc.Test.Profile), error)
+
+      assert response.message == "Something went wrong. Unique error id: #{error_id}"
     end
   end
 

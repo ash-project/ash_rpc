@@ -27,7 +27,7 @@ defmodule AshRpc.Errors do
   #
   # 1. `Ash.Error.to_error_class/1`. An exception that is not an Ash error, or
   #    any other term, becomes `Ash.Error.Unknown.UnknownError`
-  #    (`unknown_error`).
+  #    (`internal_error`, logged under its `error_id`; see `unknown_error/1`).
   # 2. Error classes are unwrapped into their errors (a Reactor `RunStepError`
   #    into its step's error), and bread crumbs are cleared.
   # 3. The error map. An `AshRpc.FilterInput.InvalidValue` is rendered by
@@ -80,6 +80,32 @@ defmodule AshRpc.Errors do
   # only gets that id (`internal_error`), never the term.
   @spec unhandled_error(term()) :: map()
   def unhandled_error(error), do: handle_unimplemented_error(error)
+
+  @doc false
+  # What `Ash.Error.to_error_class/1` makes of an exception that isn't an Ash
+  # error, or of any other term (a Reactor step's failure included). Like an
+  # error without an impl, it is unexpected: the wrapped error is logged under
+  # a fresh error id, and the client only gets that id (`internal_error`).
+  @spec unknown_error(Ash.Error.Unknown.UnknownError.t()) :: map()
+  def unknown_error(%Ash.Error.Unknown.UnknownError{error: wrapped} = error) do
+    uuid = Ash.UUID.generate()
+
+    Logger.error("""
+    Unexpected error in RPC.
+    Error ID: #{uuid}
+    #{describe_wrapped(wrapped)}
+    """)
+
+    generic_internal_error(uuid, error.path || [])
+  end
+
+  defp describe_wrapped(error) when is_exception(error),
+    do: "Error type: #{inspect(error.__struct__)}\nMessage: #{Exception.message(error)}"
+
+  # `Ash.Error.to_error/1` stores a formatted exception ("** (RuntimeError) …")
+  # or "unknown error: <term>" as a string.
+  defp describe_wrapped(error) when is_binary(error), do: "Error: #{error}"
+  defp describe_wrapped(error), do: "Error: #{inspect(error)}"
 
   @doc false
   # Flattens an error class, a list of them, or a Reactor `RunStepError` into

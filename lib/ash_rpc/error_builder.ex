@@ -193,13 +193,14 @@ defmodule AshRpc.ErrorBuilder do
 
   A list reason (e.g. a bulk result's errors) is built entry by entry, and a
   Reactor `RunStepError` from the error it wraps. A map or struct is handled
-  like an exception; one that is not an exception becomes `unknown_error`,
-  without its content.
+  like an exception; one that is not an exception becomes `internal_error`,
+  without its content, which is logged under the error's `errorId`.
 
   Exceptions and Ash errors are not pipeline reasons. Their `type` comes from
   their `AshRpc.Error` impl. An Ash error without one is `internal_error`; an
   exception that is not an Ash error is wrapped as
-  `Ash.Error.Unknown.UnknownError` and is `unknown_error`. When the
+  `Ash.Error.Unknown.UnknownError` and is `internal_error`, logged under its
+  `errorId` like a term no clause recognises. When the
   profile's `c:AshRpc.Profile.show_raised_errors?/1` is true for the domain,
   every exception skips its impl instead and its own message is shown. An
   Ash error's `type` is then its underscored module name (`no_such_input`,

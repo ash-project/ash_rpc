@@ -39,13 +39,15 @@ is in [field selection](field-selection.md), value formatting in stage 4 is in
   ([action metadata](action-metadata.md)).
 - Both functions build the runtime first (`Runtime.new/2`, the one
   `manifest/0` call of the request), then `rescue` the rest: they log the
-  exception with its stacktrace and return it as an `unknown_error` failure
+  exception with its stacktrace and return it as an `internal_error` failure
   response built from that runtime, so a crash inside the pipeline is still a
   wire error (`test/run_action_test.exs` "exceptions raised while handling a
   request"). The profile's `rescue_exceptions?/0` (default `true`) turns this
   off: under `false` nothing is rescued, and the exception propagates
-  unlogged. `AshRpc.Plug` takes the rescued exception instead of the log
-  line and reraises it after responding (below). An undecorated manifest, or
+  unlogged. `AshRpc.Plug` takes the rescued exception instead of the
+  stacktrace log line and reraises it after responding (below); for an
+  exception that isn't an Ash error, the `UnknownError` impl still logs its
+  error id line. An undecorated manifest, or
   an exception from `manifest/0`, raises from the call itself, unlogged ("an
   undecorated manifest raises once, without logging it", "the manifest is
   read once for a request whose handling raises").

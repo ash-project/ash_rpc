@@ -113,24 +113,24 @@ defmodule AshRpc.RunActionTest do
       action: :not_in_manifest
     }
 
-    test "run_action logs them with a stacktrace and returns unknown_error" do
+    test "run_action logs them with a stacktrace and returns internal_error" do
       {response, log} =
         with_log(fn ->
           AshRpc.run_action(@profile, ctx(), %{}, entrypoint: @missing_entrypoint)
         end)
 
-      assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} = response
+      assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} = response
       assert log =~ "** (RuntimeError) action :not_in_manifest not found on AshRpc.Test.Post"
       assert log =~ "lib/ash_rpc/pipeline.ex"
     end
 
-    test "validate_action logs them with a stacktrace and returns unknown_error" do
+    test "validate_action logs them with a stacktrace and returns internal_error" do
       {response, log} =
         with_log(fn ->
           AshRpc.validate_action(@profile, ctx(), %{}, entrypoint: @missing_entrypoint)
         end)
 
-      assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} = response
+      assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} = response
       assert log =~ "** (RuntimeError) action :not_in_manifest not found on AshRpc.Test.Post"
       assert log =~ "lib/ash_rpc/pipeline.ex"
     end
@@ -138,7 +138,7 @@ defmodule AshRpc.RunActionTest do
     @tag capture_log: true
     test "the manifest is read once for a request whose handling raises" do
       for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
-        assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} =
+        assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
                  fun.(CountingProfile, ctx(), %{}, entrypoint: @missing_entrypoint)
 
         assert manifest_calls() == 1
@@ -163,13 +163,13 @@ defmodule AshRpc.RunActionTest do
       end
     end
 
-    test "parse_action logs them with a stacktrace and returns unknown_error" do
+    test "parse_action logs them with a stacktrace and returns internal_error" do
       {response, log} =
         with_log(fn ->
           AshRpc.parse_action(@profile, ctx(), %{}, entrypoint: @missing_entrypoint)
         end)
 
-      assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} = response
+      assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} = response
       assert log =~ "** (RuntimeError) action :not_in_manifest not found on AshRpc.Test.Post"
     end
 
@@ -563,7 +563,7 @@ defmodule AshRpc.RunActionTest do
     # A channel payload is any JSON value, and AshRpc.Channel passes it on as
     # the params.
     # The exact error proves parsing handled it: an exception would be rescued
-    # (and logged) as unknown_error.
+    # (and logged) as internal_error.
     test "params that are not a map are invalid_request_format" do
       for params <- ["x", [1], nil, 5, true, %Date{year: 2026, month: 1, day: 1}] do
         expected = %{

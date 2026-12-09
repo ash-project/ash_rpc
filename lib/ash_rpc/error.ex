@@ -46,7 +46,8 @@ defprotocol AshRpc.Error do
   the error is logged under that id together with a stub impl to copy.
   Exceptions that are not Ash errors, and other terms, are wrapped by
   `Ash.Error.to_error_class/1` as `Ash.Error.Unknown.UnknownError`, whose
-  impl gives `unknown_error` without the original message. An impl that
+  impl gives `internal_error` the same way: the wrapped error is logged under
+  the `error_id`, and its message never reaches the client. An impl that
   raises is logged and gives a generic error of type `error`.
 
   ## Built-in impls
@@ -72,7 +73,7 @@ defprotocol AshRpc.Error do
   | `Ash.Error.Query.InvalidPage` | `invalid_page` |
   | `Ash.Error.Invalid.TenantRequired` | `tenant_required` |
   | `Ash.Error.Invalid.InvalidPrimaryKey` | `invalid_primary_key` |
-  | `Ash.Error.Unknown.UnknownError` | `unknown_error` |
+  | `Ash.Error.Unknown.UnknownError` | `internal_error` (logged under its `error_id`) |
 
   A policy error's `message` is `"forbidden"`, or Ash's policy breakdown when
   the profile's `c:AshRpc.Profile.show_policy_breakdowns?/0` is true.
@@ -435,15 +436,8 @@ defimpl AshRpc.Error, for: Ash.Error.Query.ReadActionRequiresActor do
   end
 end
 
+# An exception that isn't an Ash error, or another term, wrapped by
+# `Ash.Error.to_error_class/1`: logged under an error id, sent as `internal_error`.
 defimpl AshRpc.Error, for: Ash.Error.Unknown.UnknownError do
-  def to_error(error) do
-    %{
-      message: "Something went wrong",
-      short_message: "Unknown error",
-      vars: Map.new(error.vars || []),
-      type: "unknown_error",
-      fields: [],
-      path: error.path || []
-    }
-  end
+  def to_error(error), do: AshRpc.Errors.unknown_error(error)
 end

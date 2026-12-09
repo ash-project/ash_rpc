@@ -58,7 +58,7 @@ defmodule AshRpc.PlugTest do
     @raising AshRpc.Test.RaisingProfile
     @raising_message ~r/action :raises_while_handling not found/
 
-    test "is answered with its wire error, then reraised unlogged" do
+    test "is answered with its wire error, then reraised with only its error id logged" do
       for fun <- [&AshRpc.Plug.run/2, &AshRpc.Plug.validate/2] do
         log =
           capture_log(fn ->
@@ -67,14 +67,18 @@ defmodule AshRpc.PlugTest do
             end
           end)
 
-        refute log =~ "raises_while_handling"
         assert_received {_ref, {200, headers, body}}
 
         assert {"content-type", "application/json" <> _} =
                  List.keyfind(headers, "content-type", 0)
 
-        assert %{"success" => false, "errors" => [%{"type" => "unknown_error"}]} =
+        assert %{"success" => false, "errors" => [%{"type" => "internal_error", "errorId" => id}]} =
                  Jason.decode!(body)
+
+        # The id links the reraised exception to the response; the stacktrace
+        # is left to the app's error reporting.
+        assert log =~ ~r/Error ID: #{id}.*RuntimeError.*raises_while_handling/s
+        refute log =~ ~r/raises_while_handling not found[^\n]*\n +\(/
       end
     end
 
