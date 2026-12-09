@@ -57,8 +57,8 @@ defmodule AshRpc.Manifest.CustomTypesTest do
 
   defmodule HiddenProjectSource do
     @moduledoc false
-    # The test mapping source with Project unexposed: its Palette use stays
-    # `:unknown` in the decorated manifest.
+    # The test mapping source with Project unexposed: the resource stays
+    # undecorated, but its Palette use is still a `:type_ref`.
     @behaviour AshRpc.MappingSource
 
     defdelegate output_formatter, to: MappingSource
@@ -433,14 +433,32 @@ defmodule AshRpc.Manifest.CustomTypesTest do
     end
   end
 
-  test "redecorate/2 keeps the definition of a type an unexposed resource uses" do
+  test "a use on an unexposed domain resource is a :type_ref, without client names" do
     m =
       [%{resource: Project, action: :read, config: %{}}]
       |> ManifestBuilder.generate!()
       |> Decorator.decorate(HiddenProjectSource)
 
-    assert %Manifest.Type{kind: :unknown, module: Palette} =
-             AshRpc.Manifest.resource_lookup(m)[Project].fields[:palette].type
+    project = AshRpc.Manifest.resource_lookup(m)[Project]
+    refute Map.has_key?(project.custom, :ash_rpc)
+
+    assert %Manifest.Type{kind: :type_ref, module: Palette, name: "Palette", custom: %{}} =
+             project.fields[:palette].type
+
+    # Its inline typed maps get no client names.
+    assert %Manifest.Type{kind: :map, custom: custom} = project.fields[:report].type
+    refute Map.has_key?(custom, :ash_rpc)
+
+    # Trail isn't declared: it stays a custom type.
+    assert %Manifest.Type{kind: :unknown, module: AshRpc.Test.Trail} =
+             project.fields[:strict_trail].type
+  end
+
+  test "redecorate/2 keeps the definition of a type an unexposed resource uses" do
+    m =
+      [%{resource: Project, action: :read, config: %{}}]
+      |> ManifestBuilder.generate!()
+      |> Decorator.decorate(HiddenProjectSource)
 
     snake = AshRpc.Manifest.redecorate(m, output_formatter: :snake_case)
 

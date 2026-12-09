@@ -20,10 +20,10 @@ defmodule AshRpc.Manifest.Decorator do
       entrypoint takes them as a struct input; those get formatter-only names
       and `exposed: false` too
     * custom `use Ash.Type` modules with declared fields — named `kind: :map`
-      definitions in `manifest.types`, every use a `:type_ref` (see
-      `decorate/3`)
+      definitions in `manifest.types`, every use a `:type_ref`, on every
+      resource (see `decorate/3`)
     * every type tree, inline types included — forward and reverse client
-      names (`decorate_type/4`)
+      names (`decorate_type/4`), except the trees of undecorated resources
     * every entrypoint action — expected input keys, input field types,
       return classification
 
@@ -143,6 +143,7 @@ defmodule AshRpc.Manifest.Decorator do
     ctx = %{
       source: mapping_source,
       formatter: output_formatter,
+      names?: true,
       declared?: &MapSet.member?(declared, &1),
       exposed: exposed,
       struct_inputs: struct_input_resources(manifest, exposed),
@@ -245,7 +246,9 @@ defmodule AshRpc.Manifest.Decorator do
   # `exposed: false`, which keeps every exposure gate closed. Unexposed domain
   # resources an entrypoint takes as a struct input get the same treatment.
   # Other unexposed domain resources stay undecorated: they are reachable only
-  # through relationships, which strict exposure rejects.
+  # through relationships, which strict exposure rejects. Their uses of
+  # declared custom types still become `:type_ref`s, so every use of one is a
+  # reference to its definition; their type trees get no client names.
   defp decorate_resource(%Manifest.Resource{module: module} = resource, ctx) do
     cond do
       MapSet.member?(ctx.exposed, module) ->
@@ -260,7 +263,15 @@ defmodule AshRpc.Manifest.Decorator do
         put_resource_names(resource, %{}, %{}, false, ctx)
 
       true ->
-        resource
+        names_off = %{ctx | names?: false}
+
+        %Manifest.Resource{
+          resource
+          | fields:
+              Map.new(resource.fields, fn {name, field} ->
+                {name, decorate_field(field, names_off)}
+              end)
+        }
     end
   end
 
@@ -427,7 +438,14 @@ defmodule AshRpc.Manifest.Decorator do
           Manifest.Type.t()
   def decorate_type(%Manifest.Type{} = type, formatter, source, opts \\ []) do
     fields_fun = custom_type_fields_fun(source, opts)
-    ctx = %{formatter: formatter, source: source, declared?: &(fields_fun.(&1) != nil)}
+
+    ctx = %{
+      formatter: formatter,
+      source: source,
+      names?: true,
+      declared?: &(fields_fun.(&1) != nil)
+    }
+
     decorate_type_tree(type, ctx)
   end
 
@@ -492,7 +510,9 @@ defmodule AshRpc.Manifest.Decorator do
   defp decorate_entries(other, _ctx), do: other
 
   # Everything under `custom.ash_rpc` is recomputed except the custom-type
-  # marker.
+  # marker. Undecorated resources' trees (`names?: false`) are left unnamed.
+  defp put_type_names(%Manifest.Type{} = type, %{names?: false}), do: type
+
   defp put_type_names(%Manifest.Type{} = type, ctx) do
     existing = type.custom[:ash_rpc] || %{}
     overrides = overrides_for(type, existing, ctx.source)

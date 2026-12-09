@@ -330,7 +330,10 @@ map:
   Each spec resolves as Ash resolves a typed map's `fields`. It is decorated
   like any named type, so it gets `field_names` and `client_field_names`.
 - **Uses become `:type_ref`s** to it, keeping the use's constraints and
-  `allow_nil?`. Everything downstream (field selection, input keys,
+  `allow_nil?`, on every resource: an unexposed domain resource otherwise
+  stays undecorated (no `custom.ash_rpc`, no client names in its type trees),
+  but its uses are references too, so a consumer walking it finds no
+  declared type as `:unknown`. Everything downstream (field selection, input keys,
   extraction, return classification) is typed-map machinery: a bare selection
   is `requires_field_selection`, and an undeclared input key is
   `unknown_input`.
@@ -355,8 +358,7 @@ map:
 - **Re-decorating** (`AshRpc.Manifest.redecorate/2`, or `decorate/3` on a
   decorated manifest) keeps the definitions, the marker and the spec client
   names: uses are already `:type_ref`s, so nothing is asked again, and an
-  existing definition stays as it is even when an unexposed resource's
-  `:unknown` use makes the module be asked about again.
+  existing definition stays as it is.
 - An empty or malformed spec list, a field name declared twice, or a
   `client_name:` collision, raises (`ArgumentError` naming the module,
   `NameCollisionError`).
