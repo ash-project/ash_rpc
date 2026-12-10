@@ -5,7 +5,7 @@
 defmodule AshRpc.MixProject do
   use Mix.Project
 
-  @version "0.1.0"
+  @version "0.2.0"
   @source_url "https://github.com/ash-project/ash_rpc"
 
   @description """
@@ -144,11 +144,15 @@ defmodule AshRpc.MixProject do
 
   defp deps do
     [
-      {:ash, "~> 3.39 and >= 3.39.1"},
+      {:ash, "~> 3.40 and >= 3.40.1"},
       {:jason, "~> 1.0"},
       {:plug, "~> 1.14", optional: true},
       {:phoenix, "~> 1.7", optional: true},
       {:ash_authentication, "~> 4.0", optional: true},
+      # ash_authentication 4.x pins assent below 0.3, which has a security advisory
+      # fixed in 0.3.2. The override is dev/test only (consumers resolve their own);
+      # drop it once ash_authentication 5.0 allows assent 0.3.
+      {:assent, "~> 0.3.2", only: [:dev, :test], override: true},
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:dialyxir, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.37", only: [:dev, :test], runtime: false},

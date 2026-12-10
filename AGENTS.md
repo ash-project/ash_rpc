@@ -159,10 +159,10 @@ reuse can fail with `NoEncodingModuleError`), and every new file needs an SPDX
 header. Copy the header from an existing file of the same kind. Formats without
 comment syntax need a `<file>.license` sidecar (see `mix.lock.license`).
 
-`hex_audit` fails on two known advisories in the optional `ash_authentication`
-4.x tree: assent 0.2.13 and ash_authentication 4.15.1. Both fixes need
-ash_authentication 5.0, which is not released yet, so they are accepted. Any
-other `hex_audit` failure is new.
+`hex_audit` passes. The optional `ash_authentication` 4.x pins assent below 0.3,
+so `mix.exs` overrides assent to `~> 0.3.2` (dev/test only) for its security
+fix; drop the override once ash_authentication 5.0 allows assent 0.3. Any
+`hex_audit` failure is new.
 
 ## Documentation Index
 
