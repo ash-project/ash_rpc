@@ -51,7 +51,9 @@ defmodule AshRpc.MixProject do
 
   defp package do
     [
-      # maintainers: fill in before publishing to Hex.
+      maintainers: [
+        "Torkild Kjevik <torkild.kjevik@boitano.no>"
+      ],
       licenses: ["MIT"],
       files:
         ~w(lib .formatter.exs mix.exs README.md CHANGELOG.md usage-rules.md documentation LICENSES),
