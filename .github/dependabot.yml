@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2025 ash_rpc contributors <https://github.com/ash-project/ash_rpc/graphs/contributors>
+#
+# SPDX-License-Identifier: MIT
+
+---
+updates:
+  - directory: /
+    groups:
+      all-dependencies:
+        patterns:
+          - '*'
+    package-ecosystem: mix
+    schedule:
+      interval: monthly
+    versioning-strategy: lockfile-only
+version: 2
