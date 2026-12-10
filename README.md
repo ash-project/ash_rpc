@@ -37,6 +37,14 @@ end
 The transports and some error mappings need optional dependencies (see
 [Optional dependencies](#optional-dependencies)).
 
+> #### Versions before 0.2.0 {: .warning}
+>
+> `ash_rpc` 0.1.0 to 0.1.3 on Hex are an earlier, unrelated package (a tRPC
+> integration for Ash) whose name was handed over to this library. This
+> library starts at 0.2.0 and shares no code or API with them. If you depend
+> on 0.1.x, pin `~> 0.1.0` so that `mix deps.update` doesn't move you to this
+> library.
+
 ## Wiring an extension
 
 An extension wires ash_rpc in four steps. The

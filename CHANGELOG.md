@@ -1,0 +1,160 @@
+# Change Log
+
+All notable changes to this project will be documented in this file.
+See [Conventional Commits](Https://conventionalcommits.org) for commit guidelines.
+
+<!-- changelog -->
+
+## [v0.2.0](https://github.com/ash-project/ash_rpc/tree/v0.2.0) (2026-12-10)
+
+The first release of this library. `ash_rpc` 0.1.0 to 0.1.3 on Hex are an
+earlier, unrelated package (a tRPC integration for Ash) whose name was handed
+over to this project; 0.2.0 shares no code or API with them. If you depend on
+0.1.x, pin `~> 0.1.0`. The breaking changes and fixes below are relative to
+this library's unreleased development history.
+
+### Breaking Changes:
+
+* errors: log unknown_error failures and send them as internal_error by [@Torkan](https://github.com/Torkan)
+
+* filter: reject filter values the field's type can't cast, and boolean statements by [@Torkan](https://github.com/Torkan)
+
+* filter: cast structured filter values and reject operators their values can't take by [@Torkan](https://github.com/Torkan)
+
+* pipeline: reject unknown metadataFields entries by [@Torkan](https://github.com/Torkan)
+
+* resolve client names by exact lookup and reject unknown input keys by [@Torkan](https://github.com/Torkan)
+
+
+
+### Features:
+
+* profile: add rescue_exceptions?/0, and reraise from AshRpc.Plug by [@Torkan](https://github.com/Torkan)
+
+* accept "page": false to turn off optional pagination by [@Torkan](https://github.com/Torkan)
+
+* add AshRpc.parse_action/4 by [@Torkan](https://github.com/Torkan)
+
+* introspection: add sort_field_status/3 and sortable_field?/3 by [@Torkan](https://github.com/Torkan)
+
+* errors: map AshAuthentication's AuthenticationFailed and InvalidToken errors by [@Torkan](https://github.com/Torkan)
+
+* filter: expose the operator value type and sort modifier rules by [@Torkan](https://github.com/Torkan)
+
+* introspection: add filter_value_kind/2 and filter_operator_allowed?/3 by [@Torkan](https://github.com/Torkan)
+
+* introspection: add find_type/4 for extensions' type-tree checks by [@Torkan](https://github.com/Torkan)
+
+* manifest: reject map-like custom types without declared fields by [@Torkan](https://github.com/Torkan)
+
+* value-formatter: output only declared fields of typed maps and structs by [@Torkan](https://github.com/Torkan)
+
+* manifest: decorate declared custom types as named typed maps by [@Torkan](https://github.com/Torkan)
+
+* introspection: reject untyped structs inside composite custom types by [@Torkan](https://github.com/Torkan)
+
+* manifest: reject untyped structs at decoration and send untyped data as produced by [@Torkan](https://github.com/Torkan)
+
+* introspection: find untyped structs in manifest type trees by [@Torkan](https://github.com/Torkan)
+
+* manifest: add forward readers for type, union member and metadata client names by [@Torkan](https://github.com/Torkan)
+
+* manifest: decorate unexposed embedded resources with formatter-only names by [@Torkan](https://github.com/Torkan)
+
+* value_formatter: add format_input/3 for formatting one typed input value by [@Torkan](https://github.com/Torkan)
+
+* let the profile set the action_not_found suggestion by [@Torkan](https://github.com/Torkan)
+
+* transport: add optional Plug and Phoenix channel adapters by [@Torkan](https://github.com/Torkan)
+
+* rpc: add profile, runtime and pipeline behind run_action/validate_action by [@Torkan](https://github.com/Torkan)
+
+* fields: add field selection, load restrictions and result processing by [@Torkan](https://github.com/Torkan)
+
+* errors: add error protocol, builder and pluggable error handlers by [@Torkan](https://github.com/Torkan)
+
+* format: add field name, value, input and output formatters by [@Torkan](https://github.com/Torkan)
+
+* manifest: add mapping source behaviour and manifest decorator by [@Torkan](https://github.com/Torkan)
+
+### Bug Fixes:
+
+* decorator: reference declared custom types on unexposed resources by [@Torkan](https://github.com/Torkan)
+
+* reject malformed wire input and selections that can't be loaded by [@Torkan](https://github.com/Torkan)
+
+* errors: fail closed on any bad handler result, build the runtime before rescuing by [@Torkan](https://github.com/Torkan)
+
+* decoration: validate mapping-source returns and wire entrypoints by [@Torkan](https://github.com/Torkan)
+
+* input: locate union input errors and keep earlier misses by [@Torkan](https://github.com/Torkan)
+
+* result: extract selections nested into tuple elements by [@Torkan](https://github.com/Torkan)
+
+* decorator: reject malformed load_restrictions and custom_type_fields by [@Torkan](https://github.com/Torkan)
+
+* manifest: raise in fetch!/1 when a Spark module persists no manifest by [@Torkan](https://github.com/Torkan)
+
+* introspection: let an argument_names entry win over a same-named field by [@Torkan](https://github.com/Torkan)
+
+* introspection: report a default limit only when the action sets one by [@Torkan](https://github.com/Torkan)
+
+* fields: load calculations through union values, reject them under typed values by [@Torkan](https://github.com/Torkan)
+
+* filter: coerce scalar filter values as Ash does by [@Torkan](https://github.com/Torkan)
+
+* introspection: read :same as the element type when the field side is an array by [@Torkan](https://github.com/Torkan)
+
+* fields: reject calculations selected in an aggregate's value by [@Torkan](https://github.com/Torkan)
+
+* pipeline: pass the entrypoint's domain to read, create and generic actions by [@Torkan](https://github.com/Torkan)
+
+* translate client names and reject malformed shapes across requests, output and errors by [@Torkan](https://github.com/Torkan)
+
+* filter: translate client names in filter operator values by [@Torkan](https://github.com/Torkan)
+
+* errors: name getBy and identity by their client names in error text by [@Torkan](https://github.com/Torkan)
+
+* pipeline: read input and identity request keys through the output formatter by [@Torkan](https://github.com/Torkan)
+
+* preserve mapped metadata field names in mutation responses by [@Torkan](https://github.com/Torkan)
+
+* formatting: normalize scalar, resource and union values on unextracted output by [@Torkan](https://github.com/Torkan)
+
+* pipeline: return not_found when destroying a missing record by [@Torkan](https://github.com/Torkan)
+
+* fields: reject field selection on generic actions without returns by [@Torkan](https://github.com/Torkan)
+
+* errors: stop inspecting unrecognised error terms into responses by [@Torkan](https://github.com/Torkan)
+
+* result-processor: read typed-map fields by their string keys too by [@Torkan](https://github.com/Torkan)
+
+* manifest: name declared custom types by their specs and keep them on redecorate by [@Torkan](https://github.com/Torkan)
+
+* introspection: treat a field-bearing struct without instance_of as field-selectable by [@Torkan](https://github.com/Torkan)
+
+* errors: resolve error paths and field names through decorated client names by [@Torkan](https://github.com/Torkan)
+
+* manifest: decorate unexposed struct-input resources and name map_with_tag tags by member by [@Torkan](https://github.com/Torkan)
+
+* errors: report unknown sort/filter names and operators as client errors by [@Torkan](https://github.com/Torkan)
+
+* errors: send client-cased string paths and reasons in pipeline errors by [@Torkan](https://github.com/Torkan)
+
+* errors: template required messages and unwrap nested reactor step errors by [@Torkan](https://github.com/Torkan)
+
+* errors: name arguments as sent and keep Ash internals out of errors by [@Torkan](https://github.com/Torkan)
+
+* input: let Ash report a failed struct argument cast as invalid_argument by [@Torkan](https://github.com/Torkan)
+
+* fields: reject an empty selection on a complex union member by [@Torkan](https://github.com/Torkan)
+
+* log exceptions rescued in run_action and validate_action by [@Torkan](https://github.com/Torkan)
+
+* report bad generic-action arguments and unknown calculation args keys as client errors by [@Torkan](https://github.com/Torkan)
+
+* return wire errors for exceptions raised in run_action and validate_action by [@Torkan](https://github.com/Torkan)
+
+* pipeline: format pages and bulk results against the resource by [@Torkan](https://github.com/Torkan)
+
+* correct Request typespec and redundant guard flagged by dialyzer by [@Torkan](https://github.com/Torkan)

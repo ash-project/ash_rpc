@@ -72,15 +72,16 @@ defmodule AshRpc.MixProject do
       main: "readme",
       source_ref: "v#{@version}",
       source_url: @source_url,
-      # Add "CHANGELOG.md" here once the first release has created it.
       extras: [
         "README.md",
+        "CHANGELOG.md",
         "documentation/building-an-extension.md",
         "documentation/wire-protocol.md"
       ],
       groups_for_extras: [
         Guides: ["documentation/building-an-extension.md"],
-        Reference: ["documentation/wire-protocol.md"]
+        Reference: ["documentation/wire-protocol.md"],
+        "About AshRpc": ["CHANGELOG.md"]
       ],
       nest_modules_by_prefix: [AshRpc.Manifest],
       groups_for_modules: [
