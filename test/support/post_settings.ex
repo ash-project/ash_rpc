@@ -11,6 +11,10 @@ defmodule AshRpc.Test.PostSettings do
     attribute :theme_name, :string, public?: true
   end
 
+  validations do
+    validate match(:theme_name, ~r/^[a-z-]+$/)
+  end
+
   calculations do
     calculate :theme_label, :string, expr("theme:" <> theme_name), public?: true
   end

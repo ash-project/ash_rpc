@@ -109,5 +109,20 @@ defmodule AshRpc.SecurityRegressionTest do
       assert vars.ref == "#Reference<>"
       assert vars.fun == "#Function<>"
     end
+
+    test "a failed match validation sends its pattern as a string" do
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{}, %{
+            "action" => "create_post",
+            "input" => %{"title" => "t", "settings" => %{"themeName" => "Dark"}},
+            "fields" => ["id"]
+          })
+        end)
+
+      assert %{"success" => false, "errors" => [error]} = result
+      assert error["vars"]["match"] == "^[a-z-]+$"
+      refute log =~ "Dropped a Regex value"
+    end
   end
 end
