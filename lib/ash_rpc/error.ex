@@ -75,6 +75,12 @@ defprotocol AshRpc.Error do
   | `Ash.Error.Invalid.InvalidPrimaryKey` | `invalid_primary_key` |
   | `Ash.Error.Unknown.UnknownError` | `internal_error` (logged under its `error_id`) |
 
+  No built-in impl puts a module name into a message it builds:
+  `Ash.Error.Invalid.TenantRequired` sends `"Tenant required"` and
+  `Ash.Error.Forbidden.ForbiddenField` `"Forbidden field %{field}"`, because
+  Ash's own messages for them name the resource. A `message` already set on
+  the error is sent as it is.
+
   A policy error's `message` is `"forbidden"`, or Ash's policy breakdown when
   the profile's `c:AshRpc.Profile.show_policy_breakdowns?/0` is true.
   `unknown_input`, `unknown_field` and `unknown_filter_operator` also carry the
@@ -327,10 +333,12 @@ defimpl AshRpc.Error, for: Ash.Error.Forbidden.Policy do
   end
 end
 
+# Ash's message names the resource module, so the message is fixed and
+# names the field through `vars.field` (its client name).
 defimpl AshRpc.Error, for: Ash.Error.Forbidden.ForbiddenField do
   def to_error(error) do
     %{
-      message: Exception.message(error),
+      message: "Forbidden field %{field}",
       short_message: "Forbidden field",
       vars: Map.new(error.vars || []) |> Map.put(:field, error.field),
       type: "forbidden_field",
@@ -397,10 +405,11 @@ defimpl AshRpc.Error, for: Ash.Error.Query.InvalidPage do
   end
 end
 
+# Ash's message names the resource module, so the message is fixed.
 defimpl AshRpc.Error, for: Ash.Error.Invalid.TenantRequired do
   def to_error(error) do
     %{
-      message: Exception.message(error),
+      message: "Tenant required",
       short_message: "Tenant required",
       vars: Map.new(error.vars || []),
       type: "tenant_required",

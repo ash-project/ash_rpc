@@ -100,6 +100,17 @@ needs `mix deps.compile ash_rpc --force`. The table above is also in the
 
 Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
 
+- No built-in impl puts a module name into the `message`, `short_message` or
+  `vars` it builds. `TenantRequired` sends `"Tenant required"` and
+  `ForbiddenField` `"Forbidden field %{field}"` (the client name in
+  `vars.field`), because Ash's messages inspect the resource. A `message`
+  already set on the error is passed through, and Ash sets one that names the
+  resource on a create without a tenant (`InvalidChanges`, "<Resource>
+  changesets require a tenant to be specified"; `test/multitenancy_test.exs`
+  "a create is invalid_changes"). `describe "built-in impls"` walks
+  every impl compiled from `lib/` (found with `Protocol.extract_impls/2`,
+  since test builds don't consolidate) with a resource module and field names
+  set, so a new impl is covered without being listed.
 - Changeset and query variants share one impl ("changeset and query Required
   share one impl", "changeset, query and action InvalidArgument share one impl").
 - `unknown_input` (an input the action doesn't accept, a private
@@ -453,6 +464,54 @@ multiple-member-keys error carries no hint either
 `action_not_found_suggestion/0` (default
 `AshRpc.Profile.default_action_not_found_suggestion/0`). It is omitted when the
 callback returns `nil`. See `test/errors_test.exs` "action_not_found suggestion".
+
+## Internal names and developer details (part 2 decided, not yet built)
+
+Some apps must send clients no implementation details (CWE-209). Decided for
+the next release (0.3.0):
+
+- **No module names in built-in messages, always** (built; see "Behaviour
+  worth knowing" under the protocol). Shipped as a breaking commit
+  (`fix(errors)!:`), so the changelog names both old messages for clients
+  that match on text.
+- **`show_error_details?/0`, an optional profile callback, default `true`.**
+  `true` keeps every response as it is. Optional (`@optional_callbacks`, read
+  through `function_exported?/3`, `use AshRpc.Profile` defines it), so a
+  `@behaviour`-only profile keeps compiling and its responses don't change.
+  Chosen over routing `ErrorBuilder` errors through the handlers: one switch
+  covers both error sources, and handlers keep seeing only Ash errors and
+  exceptions.
+- **With `false`, `details.suggestion` and `details.expected` are stripped
+  from every map**, built-in or from an app's own impl, before the handlers
+  run (a handler may add one back on purpose). That covers `ErrorBuilder`
+  (`build_error_response/3`, `input_error_at/3`), the protocol path in
+  `to_errors/6`, and so every transport. It drops the `action_not_found`
+  suggestion even when `action_not_found_suggestion/0` returns text, and the
+  `expected` on `invalid_filter_value` / `invalid_sort`. Data keys stay
+  (`reason`, `allowedFields`, …), and `details.hint` keeps following
+  `stale_client_hint/0`.
+- **With `false`, the `Exception.message/1` fallbacks become fixed
+  templates**: `InvalidAttribute` and the three `InvalidArgument`s without an
+  explicit message `"%{field} is invalid"`; `InvalidChanges` without one
+  `"Invalid changes"`, or `"%{field} is invalid"` when it has fields;
+  `NotFound` `"Not found"`; `InvalidKeyset` `"Invalid keyset"`; `InvalidPage`
+  `"Invalid pagination"`; `InvalidPrimaryKey` `"Invalid primary key"`. An
+  explicit message the app set is sent as it is. The protocol only receives
+  the exception, so each impl returns both texts: `message` as today plus a
+  private key with its template, which `AshRpc.Errors` picks by the setting
+  and removes before the handlers. An impl that keeps an explicit message
+  doesn't set the key; app impls may set it too. Rejected: templates keyed by
+  error type in `AshRpc.Errors` (a second list to keep in step) and
+  `to_error/2` (breaks every app impl).
+- `show_raised_errors?/1` true still sends the exception's own message: it is
+  the development override, and the production setup turns it off.
+
+Docs: the `AshRpc.Profile` callback, the `AshRpc.ErrorBuilder` "Error
+handlers" section (what the setting removes), and a guide section for a
+production setup (`show_error_details?/0` false, `stale_client_hint/0` nil,
+no policy breakdowns or raised errors). Consumers (Rule 1, report only):
+ash_typescript's ash_rpc range must allow 0.3.0, and its error-handling docs
+should link the new guide section.
 
 ## `AshRpc.ErrorFormatter`
 

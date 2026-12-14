@@ -180,6 +180,43 @@ defmodule AshRpc.ErrorProtocolTest do
                AshRpc.Error.to_error(error)
     end
 
+    test "TenantRequired has a fixed message that doesn't name the resource" do
+      error = Ash.Error.Invalid.TenantRequired.exception(resource: AshRpc.Test.Post)
+
+      assert AshRpc.Error.to_error(error) == %{
+               message: "Tenant required",
+               short_message: "Tenant required",
+               type: "tenant_required",
+               vars: %{},
+               fields: [],
+               path: []
+             }
+    end
+
+    test "ForbiddenField has a fixed message naming the field by its client name" do
+      error =
+        Ash.Error.Forbidden.ForbiddenField.exception(
+          resource: AshRpc.Test.Author,
+          field: :is_active?
+        )
+
+      assert Errors.to_errors(
+               Runtime.new(AshRpc.Test.Profile),
+               error,
+               nil,
+               AshRpc.Test.Author
+             ) == [
+               %{
+                 message: "Forbidden field %{field}",
+                 short_message: "Forbidden field",
+                 type: "forbidden_field",
+                 vars: %{field: "isActive"},
+                 fields: ["isActive"],
+                 path: []
+               }
+             ]
+    end
+
     test "a Policy error built without facts is still a static forbidden" do
       assert AshRpc.Error.to_error(%Ash.Error.Forbidden.Policy{vars: []}) == %{
                message: "forbidden",
@@ -189,6 +226,60 @@ defmodule AshRpc.ErrorProtocolTest do
                fields: [],
                path: []
              }
+    end
+  end
+
+  describe "built-in impls" do
+    # Every impl compiled from lib/, found on the code path because test
+    # builds don't consolidate protocols. A new impl is covered without
+    # being listed here.
+    defp built_in_impls do
+      AshRpc.Error
+      |> Protocol.extract_impls(:code.get_path())
+      |> Enum.filter(fn for_module ->
+        impl = Module.concat(AshRpc.Error, for_module)
+        source = impl.module_info(:compile)[:source] |> to_string()
+        String.contains?(source, "/lib/ash_rpc/")
+      end)
+    end
+
+    # Every field an impl could read, set to values that would show up in an
+    # inspected message: a resource module, field names, a primary key.
+    @populated %{
+      resource: AshRpc.Test.Post,
+      field: :title,
+      fields: [:title],
+      input: :title,
+      inputs: [:title],
+      action: :create,
+      key: :title,
+      value: "abc",
+      primary_key: %{id: 1},
+      page: [limit: 1],
+      calculation: :title_upper,
+      error: "boom"
+    }
+
+    test "the list of impls is found" do
+      impls = built_in_impls()
+
+      assert Ash.Error.Invalid.TenantRequired in impls
+      assert Ash.Error.Forbidden.ForbiddenField in impls
+      assert length(impls) >= 20
+    end
+
+    @tag :capture_log
+    test "no message, short message or var names a module" do
+      for for_module <- built_in_impls() do
+        exception = struct(for_module, @populated)
+        error = AshRpc.Error.to_error(exception)
+        shown = inspect({error.message, error.short_message, error.vars})
+
+        refute shown =~ "AshRpc.Test.Post",
+               "#{inspect(for_module)}'s error names the resource: #{shown}"
+
+        refute shown =~ "Elixir.", "#{inspect(for_module)}'s error names a module: #{shown}"
+      end
     end
   end
 

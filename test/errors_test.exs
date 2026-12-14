@@ -589,8 +589,7 @@ defmodule AshRpc.ErrorsTest do
 
       assert Errors.to_errors(Runtime.new(AshRpc.Test.Profile), error) == [
                %{
-                 message:
-                   "Queries against the AshRpc.Test.Post resource require a tenant to be specified",
+                 message: "Tenant required",
                  short_message: "Tenant required",
                  type: "tenant_required",
                  vars: %{},
