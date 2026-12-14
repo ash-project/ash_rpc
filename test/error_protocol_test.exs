@@ -39,7 +39,8 @@ defmodule AshRpc.ErrorProtocolTest do
       type: "invalid_argument",
       vars: %{field: :title},
       fields: [:title],
-      path: []
+      path: [],
+      without_details: nil
     }
 
     for module <- [
@@ -113,7 +114,11 @@ defmodule AshRpc.ErrorProtocolTest do
                type: "invalid_changes",
                vars: %{key: "value"},
                fields: [:field1, :field2],
-               path: [:data, :attributes]
+               path: [:data, :attributes],
+               without_details: %{
+                 message: "%{field} is invalid",
+                 vars: %{key: "value", field: :field1}
+               }
              }
     end
 
@@ -146,7 +151,8 @@ defmodule AshRpc.ErrorProtocolTest do
                type: "not_found",
                vars: %{},
                fields: [],
-               path: []
+               path: [],
+               without_details: %{message: "Not found"}
              }
     end
 
@@ -164,7 +170,8 @@ defmodule AshRpc.ErrorProtocolTest do
                  type: "invalid_attribute",
                  vars: %{field: :age},
                  fields: [:age],
-                 path: []
+                 path: [],
+                 without_details: %{message: "%{field} is invalid"}
                }
     end
 
@@ -442,7 +449,8 @@ defmodule AshRpc.ErrorProtocolTest do
          type: "invalid_keyset",
          vars: %{},
          fields: [],
-         path: []
+         path: [],
+         without_details: %{message: "Invalid keyset"}
        }},
       {"InvalidKeyset without a key", Ash.Error.Page.InvalidKeyset.exception(value: "abc"),
        %{
@@ -451,7 +459,8 @@ defmodule AshRpc.ErrorProtocolTest do
          type: "invalid_keyset",
          vars: %{},
          fields: [],
-         path: []
+         path: [],
+         without_details: %{message: "Invalid keyset"}
        }},
       {"InvalidPage", Ash.Error.Query.InvalidPage.exception(page: [limit: -1]),
        %{
@@ -460,7 +469,8 @@ defmodule AshRpc.ErrorProtocolTest do
          type: "invalid_page",
          vars: %{},
          fields: [],
-         path: []
+         path: [],
+         without_details: %{message: "Invalid pagination"}
        }},
       {"InvalidSort", Ash.Error.Query.InvalidSort.exception(sort: %{"x" => 1}, path: [:sort]),
        %{
@@ -590,7 +600,8 @@ defmodule AshRpc.ErrorProtocolTest do
          type: "invalid_primary_key",
          vars: %{},
          fields: [],
-         path: []
+         path: [],
+         without_details: %{message: "Invalid primary key"}
        }},
       {"ReadActionRequiresActor", Ash.Error.Query.ReadActionRequiresActor.exception([]),
        %{

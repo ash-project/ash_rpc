@@ -174,6 +174,43 @@ end
   `c:AshRpc.Profile.action_not_found_suggestion/0` are texts added to request
   errors. The default hint assumes a client generated from the manifest;
   override it for hand-written clients, or return `nil` to leave it out.
+- `c:AshRpc.Profile.show_error_details?/0` (default `true`) decides whether
+  errors may carry developer text: `details.suggestion`, `details.expected`,
+  and Ash's own messages, which can name internal fields or echo the value
+  sent. When `false`, those details are removed from every error and the
+  built-in errors that would send Ash's message send a fixed one, such as
+  `"%{field} is invalid"` or `"Not found"`. Messages the app sets on its
+  errors are sent as they are.
+
+### Production errors
+
+An app that must not show clients implementation details
+([CWE-209](https://cwe.mitre.org/data/definitions/209.html)) can set every
+error setting to its strictest:
+
+```elixir
+defmodule MyExt.RpcProfile do
+  use AshRpc.Profile, manifest: MyExt.Manifest
+
+  @impl true
+  def show_error_details?, do: false
+
+  @impl true
+  def stale_client_hint, do: nil
+
+  @impl true
+  def action_not_found_suggestion, do: nil
+end
+```
+
+`c:AshRpc.Profile.show_raised_errors?/1` and
+`c:AshRpc.Profile.show_policy_breakdowns?/0` keep their `false` defaults,
+and `show_raised_errors?/1` `true` would still send an exception's own
+message. With these settings a client gets each error's `type`, a fixed
+message or the one set on the error (a validation's message, say), `vars`,
+`fields`, `path`, and the `details` keys that are data, such as
+`reason` or `allowedFields`. An `internal_error` keeps its `errorId` for
+support. The error handlers see the reduced errors and may add details back.
 
 An extension can define one profile and let apps override it, or ask each
 app to define its own.

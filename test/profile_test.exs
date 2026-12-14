@@ -24,6 +24,36 @@ defmodule AshRpc.ProfileTest do
 
     assert Defaults.action_not_found_suggestion() ==
              AshRpc.Profile.default_action_not_found_suggestion()
+
+    assert Defaults.show_error_details?() == true
+  end
+
+  defmodule BehaviourOnly do
+    @behaviour AshRpc.Profile
+    @impl true
+    def manifest, do: AshRpc.Test.ManifestBuilder.manifest()
+    @impl true
+    def error_handler(_domain), do: nil
+    @impl true
+    def show_raised_errors?(_domain), do: false
+    @impl true
+    def show_policy_breakdowns?, do: false
+    @impl true
+    def rescue_exceptions?, do: true
+    @impl true
+    def stale_client_hint, do: nil
+    @impl true
+    def action_not_found_suggestion, do: "Check the name."
+  end
+
+  test "a profile that doesn't define show_error_details?/0 shows details" do
+    response = AshRpc.error_response(BehaviourOnly, {:action_not_found, "x"})
+    assert [%{"details" => %{"suggestion" => "Check the name."}}] = response["errors"]
+
+    error = Ash.Error.Query.NotFound.exception(resource: AshRpc.Test.Post)
+
+    assert [%{message: "record not found"}] =
+             AshRpc.Errors.to_errors(AshRpc.Runtime.new(BehaviourOnly), error)
   end
 
   test "manifest: option resolves through AshRpc.Manifest.fetch!/1" do

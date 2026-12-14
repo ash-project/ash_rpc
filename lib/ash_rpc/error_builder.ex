@@ -26,6 +26,13 @@ defmodule AshRpc.ErrorBuilder do
   `invalid_calculation_argument` errors whose `path` runs through a filter.
   So do exceptions and Ash errors. See `AshRpc.ErrorHandler`.
 
+  The profile's settings apply to them all, without a handler:
+  `c:AshRpc.Profile.show_error_details?/0` `false` removes
+  `details.suggestion` and `details.expected` (the `action_not_found`
+  suggestion included), and `c:AshRpc.Profile.stale_client_hint/0` `nil`
+  removes `details.hint`. Other `details` keys are data about the request,
+  such as `reason` or `allowedFields`, and stay.
+
   ## Error types
 
   Each pipeline reason becomes an error map whose `type` is one of the
@@ -234,7 +241,11 @@ defmodule AshRpc.ErrorBuilder do
   # atoms use the formatter.
   @spec build_error_response(AshRpc.Runtime.t(), term(), map() | nil) :: map() | list(map())
   def build_error_response(runtime, error, scope \\ nil) do
-    error |> build(context(runtime, scope)) |> drop_nil_hint()
+    case build(error, context(runtime, scope)) do
+      # Errors.to_errors/6 already applied the profile's settings, before the handlers.
+      errors when is_list(errors) -> errors
+      error -> error |> drop_nil_hint() |> Errors.apply_details_setting(runtime)
+    end
   end
 
   @doc false
@@ -244,7 +255,10 @@ defmodule AshRpc.ErrorBuilder do
   # reason's last element) is appended to the prefix.
   @spec input_error_at(AshRpc.Runtime.t(), term(), list()) :: map()
   def input_error_at(runtime, reason, prefix) do
-    reason |> build_at(prefix, context(runtime, nil)) |> drop_nil_hint()
+    reason
+    |> build_at(prefix, context(runtime, nil))
+    |> drop_nil_hint()
+    |> Errors.apply_details_setting(runtime)
   end
 
   defp build_at(reason, prefix, ctx)

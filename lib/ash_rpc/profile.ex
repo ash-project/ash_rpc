@@ -21,8 +21,11 @@ defmodule AshRpc.Profile do
     * `stale_client_hint/0` returns `default_stale_client_hint/0`.
     * `action_not_found_suggestion/0` returns
       `default_action_not_found_suggestion/0`.
+    * `show_error_details?/0` returns `true`.
 
-  A module that only declares `@behaviour AshRpc.Profile` must define all seven.
+  A module that only declares `@behaviour AshRpc.Profile` must define the
+  first seven; `show_error_details?/0` is optional and taken as `true` when
+  it isn't defined.
 
   `error_handler/1` and `show_raised_errors?/1` receive the entrypoint's
   domain for errors from running or validating the action, including the
@@ -115,6 +118,32 @@ defmodule AshRpc.Profile do
   def default_action_not_found_suggestion,
     do: "Check that the action name matches a configured entrypoint"
 
+  @doc """
+  Whether error responses may carry developer text. Return `false` to keep
+  everything but the error itself from the client:
+
+    * `details.suggestion` and `details.expected` are removed from every
+      error, including those from the app's own `AshRpc.Error` impls and the
+      `action_not_found` suggestion of `c:action_not_found_suggestion/0`.
+      Other `details` keys stay, and `details.hint` follows
+      `c:stale_client_hint/0`.
+    * Built-in impls that would send Ash's own message (`Exception.message/1`)
+      send a fixed one instead: `"%{field} is invalid"` for
+      `Ash.Error.Changes.InvalidAttribute` and the `InvalidArgument` errors,
+      `"Invalid changes"` for `Ash.Error.Changes.InvalidChanges` (or
+      `"%{field} is invalid"`, naming its first field, when it has fields),
+      `"Not found"`, `"Invalid keyset"`, `"Invalid pagination"` and
+      `"Invalid primary key"`. A message the app set on the error is sent as
+      it is.
+
+  Both happen before the error handlers run, so a handler sees the result
+  and may add details back. `c:show_raised_errors?/1` `true` still sends an
+  exception's own message. Defaults to `true`, which sends both.
+  """
+  @callback show_error_details?() :: boolean()
+
+  @optional_callbacks show_error_details?: 0
+
   defmacro __using__(opts) do
     manifest_module = Keyword.get(opts, :manifest)
 
@@ -145,12 +174,16 @@ defmodule AshRpc.Profile do
       @impl AshRpc.Profile
       def action_not_found_suggestion, do: AshRpc.Profile.default_action_not_found_suggestion()
 
+      @impl AshRpc.Profile
+      def show_error_details?, do: true
+
       defoverridable error_handler: 1,
                      show_raised_errors?: 1,
                      show_policy_breakdowns?: 0,
                      rescue_exceptions?: 0,
                      stale_client_hint: 0,
-                     action_not_found_suggestion: 0
+                     action_not_found_suggestion: 0,
+                     show_error_details?: 0
     end
   end
 end

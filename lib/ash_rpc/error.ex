@@ -30,6 +30,10 @@ defprotocol AshRpc.Error do
   - `:fields` - The affected field names (for field-level errors)
   - `:path` - Where the error is in the request
   - `:details` - (optional) A map with extra details, e.g. `:suggestion`
+  - `:without_details` - (optional) Keys that replace the map's own when the
+    profile's `c:AshRpc.Profile.show_error_details?/0` is `false`, such as a
+    fixed `:message` for one built from the exception's own message. It is
+    removed before the handlers, and `nil` replaces nothing.
 
   In `:path`, `:fields` and `vars.field`, an atom is an internal name and is
   replaced by its client name; a string is a name as the client sent it and
@@ -82,6 +86,11 @@ defprotocol AshRpc.Error do
   a tenant to be specified" (an `Ash.Error.Changes.InvalidChanges` from a
   create, update or destroy without a tenant) is sent as `tenant_required`
   too. Any other `message` already set on the error is sent as it is.
+
+  The profile's `c:AshRpc.Profile.show_error_details?/0` `false` replaces
+  the messages built-in impls take from Ash (`Exception.message/1`) with
+  fixed ones, and removes `details.suggestion` and `details.expected` from
+  every error, an app impl's included.
 
   A policy error's `message` is `"forbidden"`, or Ash's policy breakdown when
   the profile's `c:AshRpc.Profile.show_policy_breakdowns?/0` is true.
@@ -139,15 +148,24 @@ defimpl AshRpc.Error, for: Ash.Error.Changes.InvalidChanges do
   def to_error(error), do: invalid_changes(error)
 
   defp invalid_changes(error) do
+    vars = Map.new(error.vars || [])
+    fields = List.wrap(error.fields)
+
     %{
-      message: Map.get(error, :message) || Exception.message(error),
+      message: error.message || Exception.message(error),
       short_message: "Invalid changes",
-      vars: Map.new(error.vars || []),
+      vars: vars,
       type: "invalid_changes",
-      fields: List.wrap(error.fields),
-      path: error.path || []
+      fields: fields,
+      path: error.path || [],
+      without_details: if(is_nil(error.message), do: without_details(fields, vars))
     }
   end
+
+  defp without_details([], _vars), do: %{message: "Invalid changes"}
+
+  defp without_details([field | _], vars),
+    do: %{message: "%{field} is invalid", vars: Map.put(vars, :field, field)}
 end
 
 defimpl AshRpc.Error, for: Ash.Error.Query.InvalidQuery do
@@ -312,7 +330,8 @@ defimpl AshRpc.Error, for: Ash.Error.Query.NotFound do
       vars: Map.new(error.vars || []),
       type: "not_found",
       fields: [],
-      path: error.path || []
+      path: error.path || [],
+      without_details: %{message: "Not found"}
     }
   end
 end
@@ -370,12 +389,13 @@ end
 defimpl AshRpc.Error, for: Ash.Error.Changes.InvalidAttribute do
   def to_error(error) do
     %{
-      message: Map.get(error, :message) || Exception.message(error),
+      message: error.message || Exception.message(error),
       short_message: "Invalid attribute",
       vars: Map.new(error.vars || []) |> Map.put(:field, error.field),
       type: "invalid_attribute",
       fields: List.wrap(error.field),
-      path: error.path || []
+      path: error.path || [],
+      without_details: if(is_nil(error.message), do: %{message: "%{field} is invalid"})
     }
   end
 end
@@ -387,13 +407,16 @@ defimpl AshRpc.Error,
     Ash.Error.Action.InvalidArgument
   ] do
   def to_error(error) do
+    message = Map.get(error, :message)
+
     %{
-      message: Map.get(error, :message) || Exception.message(error),
+      message: message || Exception.message(error),
       short_message: "Invalid argument",
       vars: Map.new(error.vars || []) |> Map.put(:field, Map.get(error, :field)),
       type: "invalid_argument",
       fields: List.wrap(Map.get(error, :field)),
-      path: error.path || []
+      path: error.path || [],
+      without_details: if(is_nil(message), do: %{message: "%{field} is invalid"})
     }
   end
 end
@@ -406,7 +429,8 @@ defimpl AshRpc.Error, for: Ash.Error.Page.InvalidKeyset do
       vars: Map.new(error.vars || []),
       type: "invalid_keyset",
       fields: [],
-      path: error.path || []
+      path: error.path || [],
+      without_details: %{message: "Invalid keyset"}
     }
   end
 end
@@ -419,7 +443,8 @@ defimpl AshRpc.Error, for: Ash.Error.Query.InvalidPage do
       vars: Map.new(error.vars || []),
       type: "invalid_page",
       fields: [],
-      path: error.path || []
+      path: error.path || [],
+      without_details: %{message: "Invalid pagination"}
     }
   end
 end
@@ -446,7 +471,8 @@ defimpl AshRpc.Error, for: Ash.Error.Invalid.InvalidPrimaryKey do
       vars: Map.new(error.vars || []),
       type: "invalid_primary_key",
       fields: [],
-      path: error.path || []
+      path: error.path || [],
+      without_details: %{message: "Invalid primary key"}
     }
   end
 end

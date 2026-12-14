@@ -242,8 +242,8 @@ defmodule AshRpc do
   (`:type`, `:message`, `:short_message`, `:vars`, `:fields`, `:path`).
 
   Only the keys are formatted for the client: no `AshRpc.Error` protocol, error
-  handler or client naming of `fields` and `path` applies. Takes the
-  `:manifest` option.
+  handler, `c:AshRpc.Profile.show_error_details?/0` or client naming of
+  `fields` and `path` applies. Takes the `:manifest` option.
 
       AshRpc.failure_response(MyApp.RpcProfile, [
         %{

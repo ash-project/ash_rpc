@@ -209,7 +209,7 @@ A failure is `{"success": false, "errors": [...]}`. Each error is a map:
 | `vars` | The values for the placeholders |
 | `fields` | The affected fields, by client name, or as sent for a name the server doesn't know. Field selection errors give a dotted path from the selection root, such as `"author.posts"` |
 | `path` | Where the error is, as client names and list indexes. For an `unknown_input` error, the keys leading to the unknown key inside `input` (`[]` for a top-level key), with the key itself in `fields`; for an `invalid_union_input` error, the keys down to the union value itself (`["slot"]` for a top-level `slot` input). Filter errors start at `filter`, and field selection errors at the selected field |
-| `details` | Extra data for some types: `hint`, `suggestion`, `allowedFields`, `expectedKeys`, `reason`, … |
+| `details` | Extra data for some types: `hint`, `suggestion`, `expected`, `allowedFields`, `expectedKeys`, `reason`, … The texts for developers (`hint`, `suggestion`, `expected`) may be left out by the server's settings, so don't rely on them |
 | `errorId` | On `internal_error` only: the id the server logged the error under |
 
 ```json

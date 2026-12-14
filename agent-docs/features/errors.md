@@ -35,7 +35,7 @@ reraises a rescued exception after sending its response, and a profile's
 | `vars` | Placeholder values |
 | `fields` | Affected client field names (dotted for nested paths) |
 | `path` | Client path to the error location: atom segments take the decorated client name of the node they are on (see step 7 and [field-selection paths](#field-selection-paths)), string segments are reported as sent |
-| `details` | Optional extras: `suggestion`, `hint` (see [stale-client hint](#stale-client-hint)) and reason-specific keys |
+| `details` | Optional extras: `suggestion`, `expected`, `hint` (see [stale-client hint](#stale-client-hint)) and reason-specific keys. `suggestion` and `expected` go when the profile hides details (see [Internal names and developer details](#internal-names-and-developer-details)) |
 | `errorId` | Only on `internal_error`: the id that is also logged server-side |
 
 Interpolation is left to the client on purpose so messages can be localized.
@@ -335,8 +335,13 @@ The order is:
    the error is an exception, the raw exception message (`type` is the
    underscored name of the unwrapped error, so a non-Ash exception, wrapped
    in `UnknownError` by step 1, stays `unknown_error`).
-4. If the source is `Ash.Error.Forbidden.Policy` and the profile's
-   `show_policy_breakdowns?/0` is true, `message` becomes the policy breakdown.
+4. `Errors.apply_details_setting/2`: when the profile's optional
+   `show_error_details?/0` is false, the map's `without_details` keys replace
+   its own and `details.suggestion` / `details.expected` are dropped;
+   `without_details` is removed either way. Then, if the source is
+   `Ash.Error.Forbidden.Policy` and the profile's
+   `show_policy_breakdowns?/0` is true, `message` becomes the policy
+   breakdown, and the unknown-name errors get the stale-client hint.
 5. The resource handler: `handle_rpc_error(error, context)` on the resource
    module, if exported.
 6. The profile handler: `error_handler(domain)` returns a module (its
@@ -468,55 +473,64 @@ multiple-member-keys error carries no hint either
 `action_not_found` also carries `details.suggestion` from the profile's
 `action_not_found_suggestion/0` (default
 `AshRpc.Profile.default_action_not_found_suggestion/0`). It is omitted when the
-callback returns `nil`. See `test/errors_test.exs` "action_not_found suggestion".
+callback returns `nil`, or when `show_error_details?/0` is false. See
+`test/errors_test.exs` "action_not_found suggestion".
 
-## Internal names and developer details (part 2 decided, not yet built)
+## Internal names and developer details
 
-Some apps must send clients no implementation details (CWE-209). Decided for
-the next release (0.3.0):
+Some apps must send clients no implementation details (CWE-209). Built for
+0.3.0; tests in `test/error_details_test.exs` unless noted.
 
-- **No module names in built-in messages, always** (built; see "Behaviour
-  worth knowing" under the protocol). Shipped as a breaking commit
-  (`fix(errors)!:`), so the changelog names both old messages for clients
+- **No module names in built-in messages, always** (see "Behaviour worth
+  knowing" under the protocol). Shipped as breaking commits
+  (`fix(errors)!:`), so the changelog names the old messages for clients
   that match on text.
 - **`show_error_details?/0`, an optional profile callback, default `true`.**
-  `true` keeps every response as it is. Optional (`@optional_callbacks`, read
-  through `function_exported?/3`, `use AshRpc.Profile` defines it), so a
-  `@behaviour`-only profile keeps compiling and its responses don't change.
-  Chosen over routing `ErrorBuilder` errors through the handlers: one switch
-  covers both error sources, and handlers keep seeing only Ash errors and
-  exceptions.
-- **With `false`, `details.suggestion` and `details.expected` are stripped
+  `true` keeps every response as it was. Optional (`@optional_callbacks`;
+  `Errors` reads it through `function_exported?/3`, `use AshRpc.Profile`
+  defines it), so a `@behaviour`-only profile keeps compiling and its
+  responses don't change (`test/profile_test.exs` "a profile that doesn't
+  define show_error_details?/0 shows details"). Chosen over routing
+  `ErrorBuilder` errors through the handlers: one switch covers both error
+  sources, and handlers keep seeing only Ash errors and exceptions.
+- **One function applies it: `Errors.apply_details_setting/2`.** `to_errors/6`
+  calls it right after the protocol (or `raised_error/1`), before the policy
+  breakdown, the hint and the handlers; `ErrorBuilder.build_error_response/3`
+  and `input_error_at/3` call it on the maps they build (a list from
+  `to_errors/6` already went through it, and a handler's additions must
+  survive).
+- **With `false`, `details.suggestion` and `details.expected` are dropped
   from every map**, built-in or from an app's own impl, before the handlers
-  run (a handler may add one back on purpose). That covers `ErrorBuilder`
-  (`build_error_response/3`, `input_error_at/3`), the protocol path in
-  `to_errors/6`, and so every transport. It drops the `action_not_found`
-  suggestion even when `action_not_found_suggestion/0` returns text, and the
-  `expected` on `invalid_filter_value` / `invalid_sort`. Data keys stay
-  (`reason`, `allowedFields`, …), and `details.hint` keeps following
-  `stale_client_hint/0`.
+  (which may add one back). That includes the `action_not_found`
+  suggestion when `action_not_found_suggestion/0` returns text, and the
+  `expected` on `invalid_filter_value`, `invalid_sort` and the param type
+  errors. Data keys stay (`reason`, `allowedFields`, `expectedMembers`, …),
+  and `details.hint` keeps following `stale_client_hint/0`. "every pipeline
+  reason loses its suggestion and expected" runs every `ErrorCases` reason
+  under both settings and checks nothing else changes.
 - **With `false`, the `Exception.message/1` fallbacks become fixed
-  templates**: `InvalidAttribute` and the three `InvalidArgument`s without an
-  explicit message `"%{field} is invalid"`; `InvalidChanges` without one
-  `"Invalid changes"`, or `"%{field} is invalid"` when it has fields;
-  `NotFound` `"Not found"`; `InvalidKeyset` `"Invalid keyset"`; `InvalidPage`
-  `"Invalid pagination"`; `InvalidPrimaryKey` `"Invalid primary key"`. An
-  explicit message the app set is sent as it is. The protocol only receives
-  the exception, so each impl returns both texts: `message` as today plus a
-  private key with its template, which `AshRpc.Errors` picks by the setting
-  and removes before the handlers. An impl that keeps an explicit message
-  doesn't set the key; app impls may set it too. Rejected: templates keyed by
-  error type in `AshRpc.Errors` (a second list to keep in step) and
-  `to_error/2` (breaks every app impl).
+  messages.** The protocol only receives the exception, so an impl returns
+  both: `message` as before plus `without_details`, a map of keys that
+  replace the map's own (`nil` replaces nothing). `InvalidAttribute` and the
+  three `InvalidArgument`s without a message: `"%{field} is invalid"`;
+  `InvalidChanges` without one: `"Invalid changes"`, or `"%{field} is
+  invalid"` with `vars.field` its first field when it has fields; `NotFound`
+  `"Not found"`; `InvalidKeyset` `"Invalid keyset"`; `InvalidPage` `"Invalid
+  pagination"`; `InvalidPrimaryKey` `"Invalid primary key"`. A message set on
+  the error is sent as it is (`without_details` is `nil`). App impls may set
+  `without_details` too; it is documented in the protocol's "Error Format".
+  Rejected: templates keyed by error type in `AshRpc.Errors` (a second list
+  to keep in step) and `to_error/2` (breaks every app impl).
 - `show_raised_errors?/1` true still sends the exception's own message: it is
-  the development override, and the production setup turns it off.
+  the development override.
 
-Docs: the `AshRpc.Profile` callback, the `AshRpc.ErrorBuilder` "Error
-handlers" section (what the setting removes), and a guide section for a
-production setup (`show_error_details?/0` false, `stale_client_hint/0` nil,
-no policy breakdowns or raised errors). Consumers (Rule 1, report only):
-ash_typescript's ash_rpc range must allow 0.3.0, and its error-handling docs
-should link the new guide section.
+Docs: the `AshRpc.Profile` callback, the `AshRpc.Error` "Error Format", the
+`AshRpc.ErrorBuilder` "Error handlers" section, `AshRpc.ErrorHandler` "The
+error", the guide's "Production errors" section
+(`documentation/building-an-extension.md`), `usage-rules.md` and the wire
+protocol's `details` row. Consumers (Rule 1, report only): ash_typescript's
+ash_rpc range must allow 0.3.0, and its error-handling docs should link the
+guide section.
 
 ## `AshRpc.ErrorFormatter`
 

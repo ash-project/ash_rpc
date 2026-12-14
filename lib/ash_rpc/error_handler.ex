@@ -41,6 +41,11 @@ defmodule AshRpc.ErrorHandler do
   the exception: its `:path` already holds client names and the keys as the
   client sent them.
 
+  The profile's error settings are already applied: with
+  `c:AshRpc.Profile.show_error_details?/0` `false`, the handler gets the
+  fixed message and no `details.suggestion` or `details.expected`, and what
+  it adds back reaches the client.
+
   ## Context
 
   The context passed to `handle_error/2` is the request's Ash context map
