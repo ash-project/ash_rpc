@@ -496,9 +496,10 @@ Some apps must send clients no implementation details (CWE-209). Built for
 - **One function applies it: `Errors.apply_details_setting/2`.** `to_errors/6`
   calls it right after the protocol (or `raised_error/1`), before the policy
   breakdown, the hint and the handlers; `ErrorBuilder.build_error_response/3`
-  and `input_error_at/3` call it on the maps they build (a list from
-  `to_errors/6` already went through it, and a handler's additions must
-  survive).
+  calls it on the map it builds (a list from `to_errors/6` already went
+  through it, and a handler's additions must survive).
+  `ErrorBuilder.input_error_at/3` doesn't: its one caller, the filter-value
+  errors in `to_errors/6`, applies it after.
 - **With `false`, `details.suggestion` and `details.expected` are dropped
   from every map**, built-in or from an app's own impl, before the handlers
   (which may add one back). That includes the `action_not_found`
@@ -516,21 +517,25 @@ Some apps must send clients no implementation details (CWE-209). Built for
   `InvalidChanges` without one: `"Invalid changes"`, or `"%{field} is
   invalid"` with `vars.field` its first field when it has fields; `NotFound`
   `"Not found"`; `InvalidKeyset` `"Invalid keyset"`; `InvalidPage` `"Invalid
-  pagination"`; `InvalidPrimaryKey` `"Invalid primary key"`. A message set on
-  the error is sent as it is (`without_details` is `nil`). App impls may set
+  pagination"`; `InvalidPrimaryKey` `"Invalid primary key"`; AshAuthentication's
+  `InvalidToken` `"Invalid token"` (its reason names server params and
+  internal actions; `test/ash_authentication_errors_test.exs`). A message set
+  on the error is sent as it is (`without_details` is `nil`): usually the
+  app's, but Ash sets some developer messages itself (a change that can't run
+  atomically, an `InvalidQuery` from a type), only reachable through a
+  misconfigured resource, so they are left as they are. App impls may set
   `without_details` too; it is documented in the protocol's "Error Format".
   Rejected: templates keyed by error type in `AshRpc.Errors` (a second list
   to keep in step) and `to_error/2` (breaks every app impl).
-- `show_raised_errors?/1` true still sends the exception's own message: it is
-  the development override.
+- `show_raised_errors?/1` true still sends the exception's own message, and
+  `show_policy_breakdowns?/0` true the breakdown: they are the development
+  overrides.
 
 Docs: the `AshRpc.Profile` callback, the `AshRpc.Error` "Error Format", the
 `AshRpc.ErrorBuilder` "Error handlers" section, `AshRpc.ErrorHandler` "The
 error", the guide's "Production errors" section
 (`documentation/building-an-extension.md`), `usage-rules.md` and the wire
-protocol's `details` row. Consumers (Rule 1, report only): ash_typescript's
-ash_rpc range must allow 0.3.0, and its error-handling docs should link the
-guide section.
+protocol's `details` row.
 
 ## `AshRpc.ErrorFormatter`
 

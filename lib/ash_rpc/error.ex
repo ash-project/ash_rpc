@@ -101,7 +101,8 @@ defprotocol AshRpc.Error do
   the protocol for `AshAuthentication.Errors.AuthenticationFailed`
   (`authentication_failed`; the message is always "Authentication failed",
   never what caused it) and `AshAuthentication.Errors.InvalidToken`
-  (`invalid_token`). They exist only when `ash_authentication` is compiled
+  (`invalid_token`; `"Invalid token"`, without AshAuthentication's reason,
+  when the profile hides details). They exist only when `ash_authentication` is compiled
   before ash_rpc; without them those errors are `internal_error`. An app that
   adds `ash_authentication` after ash_rpc was compiled has to recompile it
   (`mix deps.compile ash_rpc --force`).

@@ -29,6 +29,8 @@ end
 
 if Code.ensure_loaded?(AshAuthentication.Errors.InvalidToken) do
   defimpl AshRpc.Error, for: AshAuthentication.Errors.InvalidToken do
+    # The reason can name server params and internal actions, so it is left
+    # out when the profile hides details.
     def to_error(error) do
       %{
         message: Exception.message(error),
@@ -36,7 +38,8 @@ if Code.ensure_loaded?(AshAuthentication.Errors.InvalidToken) do
         vars: Map.new(error.vars || []),
         type: "invalid_token",
         fields: List.wrap(error.field),
-        path: error.path || []
+        path: error.path || [],
+        without_details: %{message: "Invalid token"}
       }
     end
   end

@@ -179,8 +179,10 @@ end
   and Ash's own messages, which can name internal fields or echo the value
   sent. When `false`, those details are removed from every error and the
   built-in errors that would send Ash's message send a fixed one, such as
-  `"%{field} is invalid"` or `"Not found"`. Messages the app sets on its
-  errors are sent as they are.
+  `"%{field} is invalid"` or `"Not found"`. A message already set on an
+  error is sent as it is: usually the app's, such as a validation's, though
+  Ash sets a few itself for a misconfigured resource (a change that can't
+  run atomically, say).
 
 ### Production errors
 
@@ -204,9 +206,9 @@ end
 ```
 
 `c:AshRpc.Profile.show_raised_errors?/1` and
-`c:AshRpc.Profile.show_policy_breakdowns?/0` keep their `false` defaults,
-and `show_raised_errors?/1` `true` would still send an exception's own
-message. With these settings a client gets each error's `type`, a fixed
+`c:AshRpc.Profile.show_policy_breakdowns?/0` keep their `false` defaults:
+`true` would still send an exception's own message or the policy
+breakdown. With these settings a client gets each error's `type`, a fixed
 message or the one set on the error (a validation's message, say), `vars`,
 `fields`, `path`, and the `details` keys that are data, such as
 `reason` or `allowedFields`. An `internal_error` keeps its `errorId` for

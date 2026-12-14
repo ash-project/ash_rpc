@@ -127,18 +127,21 @@ defmodule AshRpc.Profile do
       `action_not_found` suggestion of `c:action_not_found_suggestion/0`.
       Other `details` keys stay, and `details.hint` follows
       `c:stale_client_hint/0`.
-    * Built-in impls that would send Ash's own message (`Exception.message/1`)
-      send a fixed one instead: `"%{field} is invalid"` for
-      `Ash.Error.Changes.InvalidAttribute` and the `InvalidArgument` errors,
-      `"Invalid changes"` for `Ash.Error.Changes.InvalidChanges` (or
+    * Built-in impls that would build their message from the exception
+      (`Exception.message/1`) send a fixed one instead: `"%{field} is invalid"`
+      for `Ash.Error.Changes.InvalidAttribute` and the `InvalidArgument`
+      errors, `"Invalid changes"` for `Ash.Error.Changes.InvalidChanges` (or
       `"%{field} is invalid"`, naming its first field, when it has fields),
-      `"Not found"`, `"Invalid keyset"`, `"Invalid pagination"` and
-      `"Invalid primary key"`. A message the app set on the error is sent as
-      it is.
+      `"Not found"`, `"Invalid keyset"`, `"Invalid pagination"`,
+      `"Invalid primary key"` and, with AshAuthentication, `"Invalid token"`.
+      A `message` already set on the error is sent as it is: usually the
+      app's (a validation's message), but Ash sets some itself, such as the
+      one for a change that can't run atomically.
 
   Both happen before the error handlers run, so a handler sees the result
   and may add details back. `c:show_raised_errors?/1` `true` still sends an
-  exception's own message. Defaults to `true`, which sends both.
+  exception's own message, and `c:show_policy_breakdowns?/0` `true` the
+  policy breakdown. Defaults to `true`, which sends both.
   """
   @callback show_error_details?() :: boolean()
 

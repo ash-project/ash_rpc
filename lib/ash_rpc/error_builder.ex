@@ -252,13 +252,11 @@ defmodule AshRpc.ErrorBuilder do
   # The error a `AshRpc.ValueFormatter.format_input/3` reason gets, moved under
   # `prefix` (atoms take the formatter, strings and indexes are kept as sent).
   # An unknown key's or malformed union's own path within the value (the
-  # reason's last element) is appended to the prefix.
+  # reason's last element) is appended to the prefix. Its caller,
+  # `Errors.to_errors/6`, applies the profile's details setting.
   @spec input_error_at(AshRpc.Runtime.t(), term(), list()) :: map()
   def input_error_at(runtime, reason, prefix) do
-    reason
-    |> build_at(prefix, context(runtime, nil))
-    |> drop_nil_hint()
-    |> Errors.apply_details_setting(runtime)
+    reason |> build_at(prefix, context(runtime, nil)) |> drop_nil_hint()
   end
 
   defp build_at(reason, prefix, ctx)

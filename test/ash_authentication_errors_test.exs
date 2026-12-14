@@ -7,6 +7,12 @@ defmodule AshRpc.AshAuthenticationErrorsTest do
 
   alias AshAuthentication.Errors.{AuthenticationFailed, InvalidToken}
 
+  defmodule HiddenProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def show_error_details?, do: false
+  end
+
   describe "AshRpc.Error impls" do
     test "AuthenticationFailed is authentication_failed, naming its field" do
       error = AuthenticationFailed.exception(field: :password, strategy: :password)
@@ -54,8 +60,26 @@ defmodule AshRpc.AshAuthenticationErrorsTest do
                type: "invalid_token",
                vars: %{},
                fields: [:token],
-               path: []
+               path: [],
+               without_details: %{message: "Invalid token"}
              }
+    end
+
+    test "InvalidToken's reason isn't sent when the profile hides details" do
+      # AshAuthentication's reasons name server params and internal actions.
+      error =
+        InvalidToken.exception(
+          type: :magic_link,
+          field: :token,
+          reason:
+            "Token in token param was for action sign_in_internal, " <>
+              "expected it to be for sign_in_with_magic_link"
+        )
+
+      assert [%{type: "invalid_token", message: "Invalid token"} = sent] =
+               AshRpc.Errors.to_errors(AshRpc.Runtime.new(HiddenProfile), error)
+
+      refute Map.has_key?(sent, :without_details)
     end
 
     test "InvalidToken without a reason or field names only the token type" do
@@ -65,7 +89,8 @@ defmodule AshRpc.AshAuthenticationErrorsTest do
                type: "invalid_token",
                vars: %{},
                fields: [],
-               path: []
+               path: [],
+               without_details: %{message: "Invalid token"}
              }
     end
   end
