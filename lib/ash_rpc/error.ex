@@ -78,8 +78,10 @@ defprotocol AshRpc.Error do
   No built-in impl puts a module name into a message it builds:
   `Ash.Error.Invalid.TenantRequired` sends `"Tenant required"` and
   `Ash.Error.Forbidden.ForbiddenField` `"Forbidden field %{field}"`, because
-  Ash's own messages for them name the resource. A `message` already set on
-  the error is sent as it is.
+  Ash's own messages for them name the resource. Ash's "… changesets require
+  a tenant to be specified" (an `Ash.Error.Changes.InvalidChanges` from a
+  create, update or destroy without a tenant) is sent as `tenant_required`
+  too. Any other `message` already set on the error is sent as it is.
 
   A policy error's `message` is `"forbidden"`, or Ash's policy breakdown when
   the profile's `c:AshRpc.Profile.show_policy_breakdowns?/0` is true.
@@ -119,7 +121,24 @@ defprotocol AshRpc.Error do
 end
 
 defimpl AshRpc.Error, for: Ash.Error.Changes.InvalidChanges do
-  def to_error(error) do
+  # Before ash-project/ash 0d52dcf (after v3.42.0), a create, update or
+  # destroy without a tenant gets this string error, naming the resource
+  # module; it is sent as `TenantRequired`, the error reads and bulk actions
+  # get. Remove this once ash_rpc requires an Ash release with that fix.
+  @tenant_required ~r/\A[A-Z][\w.]* changesets require a tenant to be specified\z/
+
+  def to_error(%{message: message} = error) when is_binary(message) do
+    if Regex.match?(@tenant_required, message) do
+      %Ash.Error.Invalid.TenantRequired{vars: error.vars, path: error.path}
+      |> AshRpc.Error.to_error()
+    else
+      invalid_changes(error)
+    end
+  end
+
+  def to_error(error), do: invalid_changes(error)
+
+  defp invalid_changes(error) do
     %{
       message: Map.get(error, :message) || Exception.message(error),
       short_message: "Invalid changes",

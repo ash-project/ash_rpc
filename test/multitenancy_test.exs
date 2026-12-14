@@ -93,18 +93,28 @@ defmodule AshRpc.MultitenancyTest do
              } = list_notes(ctx())
     end
 
-    test "a create is invalid_changes" do
+    test "a create is tenant_required, without the resource module" do
       # Single create runs Ash.Actions.Create handle_multitenancy, which adds the
-      # string error "... changesets require a tenant to be specified" (InvalidChanges),
-      # not TenantRequired (that one is only raised by reads and bulk actions).
-      assert %{"success" => false, "errors" => [%{"type" => "invalid_changes"} = error]} =
-               run(%{
-                 "action" => "create_note",
-                 "input" => %{"title" => "n"},
-                 "fields" => ["title"]
-               })
-
-      assert error["message"] =~ "require a tenant"
+      # string error "<Resource> changesets require a tenant to be specified"
+      # (InvalidChanges), not TenantRequired (that one is only raised by reads
+      # and bulk actions). The impl sends it as TenantRequired.
+      assert run(%{
+               "action" => "create_note",
+               "input" => %{"title" => "n"},
+               "fields" => ["title"]
+             }) == %{
+               "success" => false,
+               "errors" => [
+                 %{
+                   "type" => "tenant_required",
+                   "message" => "Tenant required",
+                   "shortMessage" => "Tenant required",
+                   "vars" => %{},
+                   "fields" => [],
+                   "path" => []
+                 }
+               ]
+             }
     end
   end
 

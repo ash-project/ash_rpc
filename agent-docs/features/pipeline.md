@@ -344,8 +344,9 @@ AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{tenant: "w1"}, %{
 - "overrides the context tenant", "overrides the conn tenant", and
   `AshRpc.MultitenancyChannelTest` "a tenant param overrides the socket tenant".
 - Without any tenant, a multitenant read is `tenant_required` ("a read is
-  tenant_required") and a create is `invalid_changes` ("a create is
-  invalid_changes").
+  tenant_required"), and so is a create ("a create is tenant_required,
+  without the resource module"): Ash's `InvalidChanges` for it names the
+  resource module, so the impl sends `TenantRequired` instead.
 - A non-multitenant resource accepts the param and runs normally ("is accepted
   and the action runs").
 - Nested envelopes stay inside the tenant ("a paged replies envelope stays

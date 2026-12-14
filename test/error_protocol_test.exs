@@ -193,6 +193,33 @@ defmodule AshRpc.ErrorProtocolTest do
              }
     end
 
+    test "InvalidChanges for a changeset without a tenant is TenantRequired" do
+      error =
+        Ash.Error.Changes.InvalidChanges.exception(
+          message: "AshRpc.Test.Note changesets require a tenant to be specified",
+          path: [:note]
+        )
+
+      assert AshRpc.Error.to_error(error) == %{
+               message: "Tenant required",
+               short_message: "Tenant required",
+               type: "tenant_required",
+               vars: %{},
+               fields: [],
+               path: [:note]
+             }
+    end
+
+    test "InvalidChanges that only ends like the tenant message keeps its message" do
+      message = "Archived changesets require a tenant to be specified"
+
+      error =
+        Ash.Error.Changes.InvalidChanges.exception(message: "Old drafts: " <> message)
+
+      assert %{type: "invalid_changes", message: "Old drafts: " <> ^message} =
+               AshRpc.Error.to_error(error)
+    end
+
     test "ForbiddenField has a fixed message naming the field by its client name" do
       error =
         Ash.Error.Forbidden.ForbiddenField.exception(

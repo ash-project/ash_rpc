@@ -104,10 +104,15 @@ Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
   `vars` it builds. `TenantRequired` sends `"Tenant required"` and
   `ForbiddenField` `"Forbidden field %{field}"` (the client name in
   `vars.field`), because Ash's messages inspect the resource. A `message`
-  already set on the error is passed through, and Ash sets one that names the
-  resource on a create without a tenant (`InvalidChanges`, "<Resource>
-  changesets require a tenant to be specified"; `test/multitenancy_test.exs`
-  "a create is invalid_changes"). `describe "built-in impls"` walks
+  already set on the error is passed through, with one exception: Ash's
+  "<Resource> changesets require a tenant to be specified", which a create,
+  update or destroy without a tenant gets as an `InvalidChanges`, is sent as
+  `TenantRequired` ("InvalidChanges for a changeset without a tenant is
+  TenantRequired"; `test/multitenancy_test.exs` "a create is tenant_required,
+  without the resource module"). The whole message must match, so an app
+  message that only ends the same way is kept. Ash main returns
+  `TenantRequired` itself since ash-project/ash 0d52dcf (after v3.42.0);
+  drop the match once ash_rpc requires a release with it. `describe "built-in impls"` walks
   every impl compiled from `lib/` (found with `Protocol.extract_impls/2`,
   since test builds don't consolidate) with a resource module and field names
   set, so a new impl is covered without being listed.
