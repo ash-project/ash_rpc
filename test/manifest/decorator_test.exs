@@ -376,15 +376,20 @@ defmodule AshRpc.Manifest.DecoratorTest do
       assert vocab.filter_ops["input"] == :input
     end
 
-    defmodule OffsetAsLimit do
-      def format(:offset), do: "limit"
+    # :count and :limit are both only in the :page vocabulary. A pair also in
+    # :query_opts would collide in two scopes, and which one raises would
+    # follow the order the VM created the scope atoms in.
+    defmodule CountAsLimit do
+      def format(:count), do: "limit"
       def format(name), do: AshRpc.FieldFormatter.format_field_name(name, :camel_case)
     end
 
     test "two vocabulary names mapping to one string raise NameCollisionError" do
-      assert_raise AshRpc.Manifest.NameCollisionError, ~r/vocabulary :page/, fn ->
-        AshRpc.Test.ManifestBuilder.build(output_formatter: {OffsetAsLimit, :format})
-      end
+      assert_raise AshRpc.Manifest.NameCollisionError,
+                   ~r/vocabulary :page: :count and :limit both map to "limit"/,
+                   fn ->
+                     AshRpc.Test.ManifestBuilder.build(output_formatter: {CountAsLimit, :format})
+                   end
     end
 
     test "wire entrypoints carry a reverse map of their exposed metadata fields", %{manifest: m} do
