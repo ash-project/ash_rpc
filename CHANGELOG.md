@@ -5,6 +5,40 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.3.0](https://github.com/ash-project/ash_rpc/compare/v0.2.0...v0.3.0) (2026-12-14)
+
+Error messages no longer name resource modules. Clients that match on an
+error's `message` need these changes; matching on `type` keeps working,
+except for the second case:
+
+- `tenant_required`: was "Queries against the <Resource> resource require a
+  tenant to be specified", now "Tenant required".
+- A create, update or destroy without a tenant: was `invalid_changes` with
+  "<Resource> changesets require a tenant to be specified", now
+  `tenant_required` with "Tenant required".
+- `forbidden_field`: was "Forbidden: cannot access <field> on <Resource>",
+  now "Forbidden field %{field}", with the field's client name in
+  `vars.field`.
+
+The new `show_error_details?/0` profile callback defaults to `true`, so no
+other response changes unless a profile returns `false`.
+
+### Breaking Changes:
+
+* errors: send a changeset's missing tenant as tenant_required without the resource module by [@Torkan](https://github.com/Torkan)
+
+* errors: send fixed TenantRequired and ForbiddenField messages without the resource module by [@Torkan](https://github.com/Torkan)
+
+
+
+### Features:
+
+* profile: add show_error_details?/0 to keep developer text out of client errors by [@Torkan](https://github.com/Torkan)
+
+### Bug Fixes:
+
+* errors: send a fixed InvalidToken message when the profile hides details by [@Torkan](https://github.com/Torkan)
+
 ## [v0.2.0](https://github.com/ash-project/ash_rpc/tree/v0.2.0) (2026-12-10)
 
 The first release of this library. `ash_rpc` 0.1.0 to 0.1.3 on Hex are an
