@@ -57,9 +57,10 @@ defmodule AshRpc.Profile do
 
   @doc """
   When `true` for `domain`, an exception's own message reaches the client in
-  place of its `AshRpc.Error` output. An Ash error's `type` becomes its
-  underscored module name; an exception that isn't an Ash error is wrapped
-  first, so it stays `unknown_error`.
+  place of the one from its `AshRpc.Error` impl. An Ash error's `type` becomes
+  its underscored module name; an exception that isn't an Ash error is wrapped
+  first, so it stays `unknown_error`. `fields` and `path` still come from the
+  impl.
   For development: it can expose internals.
   """
   @callback show_raised_errors?(domain :: module() | nil) :: boolean()

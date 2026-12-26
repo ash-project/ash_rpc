@@ -13,11 +13,12 @@ defprotocol AshRpc.Error do
 
   The map an impl returns then goes through the resource's and the profile's
   error handlers (see `AshRpc.ErrorHandler`), unless the profile's
-  `c:AshRpc.Profile.show_raised_errors?/1` is true for the domain: then every
-  exception skips its impl, and `message` is its own message. An Ash error's
-  `type` is then its underscored module name; an exception that isn't an Ash
-  error arrives wrapped in `Ash.Error.Unknown.UnknownError`, so its `type` is
-  `unknown_error`.
+  `c:AshRpc.Profile.show_raised_errors?/1` is true for the domain: then only
+  `:fields` and `:path` are taken from the impl, and `message` is the
+  exception's own message. An Ash error's `type` is then its underscored module
+  name; an exception that isn't an Ash error arrives wrapped in
+  `Ash.Error.Unknown.UnknownError`, so its `type` is `unknown_error`. The
+  handlers still run.
 
   ## Error Format
 

@@ -334,7 +334,9 @@ The order is:
    protocol, or, when the profile's `show_raised_errors?(domain)` is true and
    the error is an exception, the raw exception message (`type` is the
    underscored name of the unwrapped error, so a non-Ash exception, wrapped
-   in `UnknownError` by step 1, stays `unknown_error`).
+   in `UnknownError` by step 1, stays `unknown_error`), with `fields` and
+   `path` from the impl. `UnknownError`'s impl isn't called for them: it logs
+   the error under an id this map doesn't carry.
 4. `Errors.apply_details_setting/2`: when the profile's optional
    `show_error_details?/0` is false, the map's `without_details` keys replace
    its own and `details.suggestion` / `details.expected` are dropped;
@@ -388,6 +390,7 @@ Asserted in `test/errors_test.exs`:
   `AshRpc.Plug`, and the profile handler skipped after a resource handler
   fails)
 - "show_raised_errors? exposes the exception message for that domain only"
+- `describe "show_raised_errors? takes fields and path from the impl"`
 - "policy errors are 'forbidden' unless the profile shows breakdowns" (the
   profile handler sees the breakdown message, so breakdowns are applied before
   handlers)
