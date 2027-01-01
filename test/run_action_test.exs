@@ -136,6 +136,23 @@ defmodule AshRpc.RunActionTest do
     end
 
     @tag capture_log: true
+    test "their log event carries crash_reason, for error reporters" do
+      handler = :"crash_reason_#{System.unique_integer([:positive])}"
+      :ok = :logger.add_handler(handler, AshRpc.Test.LogForwarder, %{config: %{pid: self()}})
+      on_exit(fn -> :logger.remove_handler(handler) end)
+
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4, &AshRpc.parse_action/4] do
+        fun.(@profile, ctx(), %{}, entrypoint: @missing_entrypoint)
+
+        assert_received {:logged,
+                         %{level: :error, meta: %{crash_reason: {exception, stacktrace}}}}
+
+        assert %RuntimeError{message: "action :not_in_manifest not found" <> _} = exception
+        assert [{_module, _function, _arity, _location} | _] = stacktrace
+      end
+    end
+
+    @tag capture_log: true
     test "the manifest is read once for a request whose handling raises" do
       for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
         assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
