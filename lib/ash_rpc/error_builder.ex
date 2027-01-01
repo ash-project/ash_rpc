@@ -209,11 +209,11 @@ defmodule AshRpc.ErrorBuilder do
   `Ash.Error.Unknown.UnknownError` and is `internal_error`, logged under its
   `errorId` like a term no clause recognises. When the
   profile's `c:AshRpc.Profile.show_raised_errors?/1` is true for the domain,
-  every exception skips its impl instead and its own message is shown. An
-  Ash error's `type` is then its underscored module name (`no_such_input`,
-  not `unknown_input`); an exception that isn't an Ash error stays
-  `unknown_error`, since it is wrapped first. The errors found inside
-  a `filter` value keep their types.
+  every exception's own message is shown instead, and only `fields` and `path`
+  come from its impl. An Ash error's `type` is then its underscored module
+  name (`no_such_input`, not `unknown_input`); an exception that isn't an Ash
+  error stays `unknown_error`, since it is wrapped first. The errors found
+  inside a `filter` value keep their types.
   """
 
   alias AshRpc.{ClientPath, Errors, FieldFormatter}

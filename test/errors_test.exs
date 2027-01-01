@@ -50,6 +50,15 @@ defmodule AshRpc.ErrorsTest do
       }
   end
 
+  defmodule RaisingImplError do
+    use Splode.Error, fields: [], class: :invalid
+    def message(_error), do: "own message"
+  end
+
+  defimpl AshRpc.Error, for: RaisingImplError do
+    def to_error(_error), do: raise("impl crashed")
+  end
+
   defmodule DroppingProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
     @impl AshRpc.Profile
@@ -405,6 +414,72 @@ defmodule AshRpc.ErrorsTest do
            ]
 
     assert [%{type: "internal_error"}] = Errors.to_errors(rt, error, nil)
+  end
+
+  describe "show_raised_errors? takes fields and path from the impl" do
+    defp raised(error, resource \\ nil, action \\ nil) do
+      [error] =
+        Errors.to_errors(
+          Runtime.new(RaisingDetailProfile),
+          error,
+          AshRpc.Test.Domain,
+          resource,
+          action
+        )
+
+      error
+    end
+
+    test "the message and type stay the exception's own" do
+      error = Ash.Error.Changes.Required.exception(field: :title, type: :attribute)
+
+      assert raised(error) == %{
+               message: "attribute title is required",
+               short_message: "Required",
+               type: "required",
+               vars: %{},
+               fields: ["title"],
+               path: []
+             }
+    end
+
+    test "they take client names" do
+      error =
+        Ash.Error.Changes.InvalidAttribute.exception(
+          field: :is_complete?,
+          path: [:stats],
+          message: "is invalid"
+        )
+
+      assert %{path: ["stats"], fields: ["isComplete"]} =
+               raised(error, AshRpc.Test.Intake, :create)
+    end
+
+    test "an impl that adjusts the path is followed" do
+      error = Ash.Error.Invalid.NoSuchInput.exception(input: "nope", path: [0])
+
+      assert %{type: "no_such_input", path: [], fields: ["nope"]} = raised(error)
+    end
+
+    test "an impl that raises leaves the exception's message, without fields" do
+      log =
+        capture_log(fn ->
+          assert %{message: "own message", type: "raising_impl_error", fields: [], path: ["post"]} =
+                   raised(RaisingImplError.exception(path: [:post]))
+        end)
+
+      assert log =~ "Failed to transform error via protocol"
+    end
+
+    test "a request with a missing input names it" do
+      params = %{"action" => "create_post", "input" => %{}, "fields" => ["id"]}
+
+      assert %{"success" => false, "errors" => errors} =
+               AshRpc.run_action(RaisingDetailProfile, %AshRpc.Context{}, params)
+
+      assert %{"message" => "attribute title is required", "fields" => ["title"]} =
+               Enum.find(errors, &(&1["type"] == "required"))
+    end
   end
 
   test "policy errors are 'forbidden' unless the profile shows breakdowns" do

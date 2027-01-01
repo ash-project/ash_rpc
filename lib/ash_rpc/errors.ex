@@ -33,8 +33,9 @@ defmodule AshRpc.Errors do
   # 3. The error map. An `AshRpc.FilterInput.InvalidValue` is rendered by
   #    `AshRpc.ErrorBuilder` from its reason, under its path, whatever the
   #    profile says. Otherwise, when the profile's `show_raised_errors?/1` is
-  #    true for `domain`, every exception skips the protocol: `message` is the
-  #    exception's message and `type` its underscored module name. Otherwise
+  #    true for `domain`, `message` is the exception's message and `type` its
+  #    underscored module name, whatever its `AshRpc.Error` impl says; only
+  #    `fields` and `path` come from the impl, if there is one. Otherwise
   #    its `AshRpc.Error` impl builds it. An error with no impl is
   #    `internal_error` with an `error_id`, under which it is logged; an impl
   #    that raises gives a generic `error`.
@@ -192,7 +193,8 @@ defmodule AshRpc.Errors do
     ErrorBuilder.input_error_at(runtime, reason, client_path)
   end
 
-  # show_raised_errors? exposes the actual exception message
+  # show_raised_errors? exposes the actual exception message. Where the error
+  # is (`fields` and `path`) still comes from its impl.
   defp raised_error(error) do
     name = error.__struct__ |> Module.split() |> List.last()
 
@@ -204,6 +206,21 @@ defmodule AshRpc.Errors do
       fields: [],
       path: Map.get(error, :path, [])
     }
+    |> Map.merge(raised_location(error))
+  end
+
+  # The UnknownError impl logs the error under an id that a raised error
+  # doesn't carry, and it has no fields.
+  defp raised_location(%Ash.Error.Unknown.UnknownError{}), do: %{}
+
+  # Both come from the impl: fields are named against the node the path ends
+  # at, and an impl may change the path.
+  defp raised_location(error) do
+    if ErrorProtocol.impl_for(error) do
+      error |> protocol_error() |> Map.take([:fields, :path])
+    else
+      %{}
+    end
   end
 
   defp protocol_error(error) do
