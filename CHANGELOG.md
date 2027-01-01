@@ -5,6 +5,45 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.4.0](https://github.com/ash-project/ash_rpc/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+Error responses no longer carry text for developers by default, and an
+exception over HTTP is no longer answered with 200:
+
+- `show_error_details?/0` now defaults to `false`, also for a profile that
+  doesn't define it. `details.suggestion` and `details.expected` are left out,
+  and Ash's own messages are replaced with fixed ones, such as "Not found". To
+  keep these in responses, return `true` from it, usually in development only.
+- `false` now also removes `details.hint`, so the `stale_client_hint/0` text is
+  only sent when details are shown.
+- `AshRpc.Plug` answers an exception raised while handling a request with its
+  `Plug.Exception.status/1`, 500 for most. The body is the same failure
+  response as before, so a client should read it whatever the status. Errors
+  an action returns are still sent with 200.
+
+ash_rpc now requires Ash 3.43.3 or later, which fixes several security
+advisories. Since Ash 3.43, keysets sorted by private or policy-protected
+fields no longer contain those values. Set Ash's `:keyset_signing_secret`
+config to have keysets encrypted instead.
+
+### Breaking Changes:
+
+* profile: hide error details from clients by default by [@Torkan](https://github.com/Torkan)
+
+* plug: answer a raised exception with its Plug.Exception status by [@Torkan](https://github.com/Torkan)
+
+
+
+### Features:
+
+* log rescued exceptions with crash_reason metadata by [@Torkan](https://github.com/Torkan)
+
+### Bug Fixes:
+
+* errors: keep fields and path with show_raised_errors? by [@xantrac](https://github.com/xantrac) [(#13)](https://github.com/ash-project/ash_rpc/pull/13)
+
+* errors: send a Regex in error vars as its source pattern by [@danielschnee](https://github.com/danielschnee) [(#12)](https://github.com/ash-project/ash_rpc/pull/12)
+
 ## [v0.3.0](https://github.com/ash-project/ash_rpc/compare/v0.2.0...v0.3.0) (2026-12-14)
 
 Error messages no longer name resource modules. Clients that match on an
