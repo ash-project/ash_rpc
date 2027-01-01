@@ -21,6 +21,13 @@ defmodule AshRpc.ErrorsTest do
     def message(_error), do: "kaboom"
   end
 
+  # Raised by one test only: the logs of async tests mix, and it checks that
+  # this message isn't in them.
+  defmodule UnloggedError do
+    use Splode.Error, fields: [], class: :invalid
+    def message(_error), do: "shown, not logged"
+  end
+
   defimpl AshRpc.Error, for: CustomError do
     def to_error(e),
       do: %{
@@ -480,26 +487,26 @@ defmodule AshRpc.ErrorsTest do
 
   describe "show_raised_errors? shows the exception's message" do
     test "for an error without an impl, unlogged" do
-      error = NoImplError.exception(path: [:post])
+      error = UnloggedError.exception(path: [:post])
 
       {errors, log} = with_log(fn -> errors_for(RaisingDetailProfile, error) end)
 
       assert errors == [
                %{
-                 message: "kaboom",
-                 short_message: "NoImplError",
-                 type: "no_impl_error",
+                 message: "shown, not logged",
+                 short_message: "UnloggedError",
+                 type: "unlogged_error",
                  vars: %{},
                  fields: [],
                  path: ["post"]
                }
              ]
 
-      refute log =~ "Unhandled error in RPC"
+      refute log =~ "shown, not logged"
 
       {errors, log} = with_log(fn -> errors_for(DefaultProfile, error) end)
       assert [%{type: "internal_error", path: ["post"]}] = errors
-      assert log =~ "Unhandled error in RPC"
+      assert log =~ ~r/Unhandled error in RPC.*shown, not logged/s
     end
 
     test "for an error whose impl raises, and the failure is logged" do
