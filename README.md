@@ -115,8 +115,8 @@ end
 ```
 
 **3. A profile** (`AshRpc.Profile`) names the manifest and holds the runtime
-settings: error handlers, whether raised errors and policy breakdowns are
-shown, and the hint texts. Every callback has a default.
+settings: error handlers, whether error details, raised errors and policy
+breakdowns are shown, and the hint texts. Every callback has a default.
 
 ```elixir
 defmodule MyExt.RpcProfile do
@@ -188,7 +188,7 @@ formatter:
       "vars": {"actionName": "list_postz"},
       "fields": [],
       "path": [],
-      "details": {"suggestion": "Check that the action name matches a configured entrypoint", "hint": "…"}
+      "details": {}
     }
   ]
 }
@@ -196,9 +196,10 @@ formatter:
 
 A `message` is a template: the client fills its `%{name}` placeholders from
 `vars`. `AshRpc.Plug` responds 200 in both cases, and a channel replies
-`{:ok, response}`. The [wire protocol](documentation/wire-protocol.md) page
-describes every param, the field selection syntax, the response shapes and
-the error object.
+`{:ok, response}`. Only an exception raised while handling the request gets
+another status from `AshRpc.Plug`, usually 500. The
+[wire protocol](documentation/wire-protocol.md) page describes every param,
+the field selection syntax, the response shapes and the error object.
 
 ## Errors
 
@@ -213,10 +214,14 @@ the error object.
   it rejects.
 - An exception raised while handling a request becomes a failure response
   (`internal_error` with an `errorId`, logged server-side, unless it's an Ash
-  error). `AshRpc.Plug` then reraises it, so the app's error reporting sees
-  it; the channel and direct calls log it.
+  error). `AshRpc.Plug` sends it with the exception's status, 500 for most,
+  then reraises it, so the app's error reporting sees it; the channel and
+  direct calls log it, with `crash_reason` metadata.
   A profile's `rescue_exceptions?/0` returning `false` lets it propagate
   instead.
+- Errors carry no text for developers by default. A profile's
+  `show_error_details?/0` returning `true` adds suggestions, hints and Ash's
+  own messages, for development.
 
 ## Optional dependencies
 

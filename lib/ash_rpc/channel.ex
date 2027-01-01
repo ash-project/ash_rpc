@@ -20,7 +20,7 @@ if Code.ensure_loaded?(Phoenix.Channel) do
     Handles `"run"` and `"validate"`, always replying
     `{:reply, {:ok, result}, socket}`: success or failure is in the body, and
     an exception while handling the request becomes a wire error, logged with
-    its stacktrace. Any other event gets
+    its stacktrace and `crash_reason` metadata. Any other event gets
     `{:error, %{reason: "Unknown event: …", payload: …}}`. Three things crash
     the channel instead: a manifest without `custom.ash_rpc` decoration (the
     `ArgumentError` from `AshRpc.run_action/4`), untyped data Jason can't

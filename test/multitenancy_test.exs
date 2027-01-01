@@ -94,11 +94,7 @@ defmodule AshRpc.MultitenancyTest do
     end
 
     test "a create is tenant_required, without the resource module" do
-      # Up to Ash 3.42, a single create runs Ash.Actions.Create
-      # handle_multitenancy, which adds the string error "<Resource> changesets
-      # require a tenant to be specified" (InvalidChanges), not TenantRequired;
-      # the InvalidChanges impl sends it as TenantRequired. Later Ash returns
-      # TenantRequired itself, and the response is the same.
+      # Ash's own TenantRequired message names the resource; the impl's doesn't.
       assert run(%{
                "action" => "create_note",
                "input" => %{"title" => "n"},

@@ -39,7 +39,8 @@ is in [field selection](field-selection.md), value formatting in stage 4 is in
   ([action metadata](action-metadata.md)).
 - Both functions build the runtime first (`Runtime.new/2`, the one
   `manifest/0` call of the request), then `rescue` the rest: they log the
-  exception with its stacktrace and return it as an `internal_error` failure
+  exception with its stacktrace, and as the `crash_reason` metadata error
+  reporters look for, and return it as an `internal_error` failure
   response built from that runtime, so a crash inside the pipeline is still a
   wire error (`test/run_action_test.exs` "exceptions raised while handling a
   request"). The profile's `rescue_exceptions?/0` (default `true`) turns this
@@ -291,13 +292,15 @@ Both are optional and wrapped in `Code.ensure_loaded?/1`; they only exist when
 plug / phoenix are in the consumer's deps.
 
 - **`AshRpc.Plug.run(conn, profile)` / `validate(conn, profile)`** call the
-  entry points with `conn.params` and respond 200 with a JSON body
+  entry points with `conn.params` and respond 200 with a JSON body, failures
+  the action returned included
   (`test/plug_test.exs` "run/2 responds 200 with the JSON envelope"), or
   raise when untyped data can't be encoded (a 500 under Phoenix or
   `Plug.ErrorHandler`; "untyped data Jason can't encode raises, and Plug
   answers 500"). They call `AshRpc.handle_run/4` / `handle_validate/4`
   (`@doc false`), which return a rescued exception beside its response
-  instead of logging it: the Plug sends the response, then reraises the
+  instead of logging it: the Plug sends the response with the exception's
+  `Plug.Exception.status/1` (500 unless it declares another), then reraises the
   exception with its stacktrace, so `Plug.ErrorHandler`, Phoenix and error
   trackers see it and send no second response ("an exception raised while
   handling the request"). Under the profile's `rescue_exceptions?/0` `false`
@@ -345,8 +348,7 @@ AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{tenant: "w1"}, %{
   `AshRpc.MultitenancyChannelTest` "a tenant param overrides the socket tenant".
 - Without any tenant, a multitenant read is `tenant_required` ("a read is
   tenant_required"), and so is a create ("a create is tenant_required,
-  without the resource module"): Ash's `InvalidChanges` for it names the
-  resource module, so the impl sends `TenantRequired` instead.
+  without the resource module").
 - A non-multitenant resource accepts the param and runs normally ("is accepted
   and the action runs").
 - Nested envelopes stay inside the tenant ("a paged replies envelope stays

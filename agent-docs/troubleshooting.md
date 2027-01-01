@@ -158,7 +158,7 @@ Union input must be wrapped: a map with exactly one key naming the member,
 
 | Sent `"count" =>` | `message` | Fix |
 |---|---|---|
-| `3` | "Union input must be a map with exactly one member key" (`details.suggestion` shows the format) | Wrap it: `%{"number" => 3}` |
+| `3` | "Union input must be a map with exactly one member key" (`details.suggestion` shows the format when the profile shows details) | Wrap it: `%{"number" => 3}` |
 | `%{"other" => 1}` | "Union input map does not contain any valid member key" (`vars.expectedMembers` = `"number, label"`) | Use a member name from `vars.expectedMembers` |
 | `%{"number" => 1, "label" => "x"}` | "Union input map contains multiple member keys: %{foundKeys}" | Send exactly one member key |
 

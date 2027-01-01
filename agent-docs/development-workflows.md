@@ -80,8 +80,9 @@ Then add a row to the fixtures table in [testing.md](testing.md).
 
 1. Add a `build/2` clause in `lib/ash_rpc/error_builder.ex`. Use `drift/5` if
    a client built from an older manifest could cause the error (it attaches
-   `details.hint` from the profile's `stale_client_hint/0`); use `malformed/4`
-   for request shapes a conforming client never sends.
+   `details.hint` from the profile's `stale_client_hint/0`, sent when the
+   profile shows details); use `malformed/4` for request shapes a conforming
+   client never sends.
 2. Add a case `{"label", reason}` to `cases/0` in
    `test/support/error_cases.ex`.
 3. Add the expected wire output under the same label in `@golden` in

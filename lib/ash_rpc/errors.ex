@@ -39,14 +39,14 @@ defmodule AshRpc.Errors do
   #    its `AshRpc.Error` impl builds it. An error with no impl is
   #    `internal_error` with an `error_id`, under which it is logged; an impl
   #    that raises gives a generic `error`.
-  # 4. The profile's `show_error_details?/0` (`apply_details_setting/2`):
-  #    when false, the map's `without_details` keys replace its own and
-  #    `details.suggestion` / `details.expected` are removed; either way
-  #    `without_details` is removed.
+  # 4. Unknown inputs, filter/sort fields and filter operators get the
+  #    profile's `stale_client_hint/0` in `details.hint`.
+  #    The profile's `show_error_details?/0` (`apply_details_setting/2`):
+  #    unless true, the map's `without_details` keys replace its own and
+  #    `details.suggestion`, `details.expected` and `details.hint` are
+  #    removed; either way `without_details` is removed.
   #    A policy error's `message` becomes its breakdown when
-  #    `show_policy_breakdowns?/0` is true. Unknown inputs, filter/sort fields
-  #    and filter operators get the profile's `stale_client_hint/0` in
-  #    `details.hint`.
+  #    `show_policy_breakdowns?/0` is true.
   # 5. The resource handler: `resource.handle_rpc_error(error, context)`, when
   #    the resource exports it.
   # 6. The profile's handler from `error_handler/1` for `domain` (called with
@@ -161,9 +161,9 @@ defmodule AshRpc.Errors do
 
     transformed_error =
       transformed_error
+      |> maybe_stale_client_hint(error, runtime)
       |> apply_details_setting(runtime)
       |> maybe_policy_breakdown(error, runtime)
-      |> maybe_stale_client_hint(error, runtime)
 
     [resource_error_handler(resource), profile_error_handler(runtime, domain)]
     |> Enum.reject(&is_nil/1)
@@ -329,10 +329,10 @@ defmodule AshRpc.Errors do
   defp maybe_stale_client_hint(transformed, _source, _runtime), do: transformed
 
   @doc false
-  # With the profile's `show_error_details?/0` false, an error map's
+  # Unless the profile's `show_error_details?/0` is true, an error map's
   # `without_details` keys (an impl's fixed message, say) replace its own,
-  # and `details.suggestion` and `details.expected` are removed. The
-  # `without_details` key itself never goes further.
+  # and `details.suggestion`, `details.expected` and `details.hint` are
+  # removed. The `without_details` key itself never goes further.
   @spec apply_details_setting(map(), AshRpc.Runtime.t()) :: map()
   def apply_details_setting(%{} = error, runtime) do
     {without_details, error} = Map.pop(error, :without_details)
@@ -349,15 +349,15 @@ defmodule AshRpc.Errors do
   def apply_details_setting(error, _runtime), do: error
 
   defp drop_developer_details(%{details: %{} = details} = error),
-    do: %{error | details: Map.drop(details, [:suggestion, :expected])}
+    do: %{error | details: Map.drop(details, [:suggestion, :expected, :hint])}
 
   defp drop_developer_details(error), do: error
 
   # Optional callback: a profile that only declares the behaviour may leave it out.
-  defp show_error_details?(%{profile: nil}), do: true
+  defp show_error_details?(%{profile: nil}), do: false
 
   defp show_error_details?(%{profile: profile}) do
-    not function_exported?(profile, :show_error_details?, 0) or profile.show_error_details?()
+    function_exported?(profile, :show_error_details?, 0) and profile.show_error_details?()
   end
 
   @doc false
@@ -537,6 +537,7 @@ defmodule AshRpc.Errors do
   defp serialize_error(%NaiveDateTime{} = value), do: NaiveDateTime.to_iso8601(value)
   defp serialize_error(%Decimal{} = value), do: Decimal.to_string(value, :normal)
   defp serialize_error(%Ash.CiString{} = value), do: Ash.CiString.value(value)
+  defp serialize_error(%Regex{} = value), do: Regex.source(value)
 
   # Structs we have no serialization for are reduced to their module name.
   # Unwrapping them with Map.from_struct/1 would emit every field to the client,

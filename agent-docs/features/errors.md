@@ -22,7 +22,8 @@ formatter's casing. Exceptions raised anywhere inside `AshRpc.run_action/4` or
 `validate_action/4` are rescued and returned as failure responses too, except
 those from building the runtime (an undecorated manifest, a raising
 `manifest/0`), which raise (see [pipeline](pipeline.md)). `AshRpc.Plug`
-reraises a rescued exception after sending its response, and a profile's
+reraises a rescued exception after sending its response with the exception's
+`Plug.Exception.status/1`, and a profile's
 `rescue_exceptions?/0` `false` rescues nothing.
 
 ## Wire error shape
@@ -35,7 +36,7 @@ reraises a rescued exception after sending its response, and a profile's
 | `vars` | Placeholder values |
 | `fields` | Affected client field names (dotted for nested paths) |
 | `path` | Client path to the error location: atom segments take the decorated client name of the node they are on (see step 7 and [field-selection paths](#field-selection-paths)), string segments are reported as sent |
-| `details` | Optional extras: `suggestion`, `expected`, `hint` (see [stale-client hint](#stale-client-hint)) and reason-specific keys. `suggestion` and `expected` go when the profile hides details (see [Internal names and developer details](#internal-names-and-developer-details)) |
+| `details` | Optional extras: `suggestion`, `expected`, `hint` (see [stale-client hint](#stale-client-hint)) and reason-specific keys. Those three are only there when the profile shows details (see [Internal names and developer details](#internal-names-and-developer-details)) |
 | `errorId` | Only on `internal_error`: the id that is also logged server-side |
 
 Interpolation is left to the client on purpose so messages can be localized.
@@ -104,18 +105,11 @@ Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
   `vars` it builds. `TenantRequired` sends `"Tenant required"` and
   `ForbiddenField` `"Forbidden field %{field}"` (the client name in
   `vars.field`), because Ash's messages inspect the resource. A `message`
-  already set on the error is passed through, with one exception: Ash's
-  "<Resource> changesets require a tenant to be specified", which a create,
-  update or destroy without a tenant gets as an `InvalidChanges`, is sent as
-  `TenantRequired` ("InvalidChanges for a changeset without a tenant is
-  TenantRequired"; `test/multitenancy_test.exs` "a create is tenant_required,
-  without the resource module"). The whole message must match, so an app
-  message that only ends the same way is kept. Ash main returns
-  `TenantRequired` itself since ash-project/ash 0d52dcf (after v3.42.0);
-  drop the match once ash_rpc requires a release with it. `describe "built-in impls"` walks
-  every impl compiled from `lib/` (found with `Protocol.extract_impls/2`,
-  since test builds don't consolidate) with a resource module and field names
-  set, so a new impl is covered without being listed.
+  already set on the error is passed through. `describe "built-in impls"`
+  walks every impl compiled from `lib/` (found with
+  `Protocol.extract_impls/2`, since test builds don't consolidate) with a
+  resource module and field names set, so a new impl is covered without being
+  listed.
 - Changeset and query variants share one impl ("changeset and query Required
   share one impl", "changeset, query and action InvalidArgument share one impl").
 - `unknown_input` (an input the action doesn't accept, a private
@@ -337,13 +331,14 @@ The order is:
    in `UnknownError` by step 1, stays `unknown_error`), with `fields` and
    `path` from the impl. `UnknownError`'s impl isn't called for them: it logs
    the error under an id this map doesn't carry.
-4. `Errors.apply_details_setting/2`: when the profile's optional
-   `show_error_details?/0` is false, the map's `without_details` keys replace
-   its own and `details.suggestion` / `details.expected` are dropped;
-   `without_details` is removed either way. Then, if the source is
+4. The unknown-name errors get the stale-client hint. Then
+   `Errors.apply_details_setting/2`: unless the profile's optional
+   `show_error_details?/0` is true, the map's `without_details` keys replace
+   its own and `details.suggestion` / `details.expected` / `details.hint` are
+   dropped; `without_details` is removed either way. Then, if the source is
    `Ash.Error.Forbidden.Policy` and the profile's
    `show_policy_breakdowns?/0` is true, `message` becomes the policy
-   breakdown, and the unknown-name errors get the stale-client hint.
+   breakdown.
 5. The resource handler: `handle_rpc_error(error, context)` on the resource
    module, if exported.
 6. The profile handler: `error_handler(domain)` returns a module (its
@@ -463,7 +458,8 @@ Some request errors happen when a client was built against an older manifest
 than the running backend has: unknown fields or actions, missing inputs,
 disabled filter/sort, denied loads, and so on. `ErrorBuilder` puts the
 profile's `stale_client_hint/0` into `details.hint` on those. The default is
-`AshRpc.Profile.default_stale_client_hint/0`. The hint is omitted when the
+`AshRpc.Profile.default_stale_client_hint/0`. The hint is only sent when the
+profile's `show_error_details?/0` is true. It is omitted when the
 callback returns `nil`, and on malformed requests a conforming client never
 sends (`invalid_input_format`, `invalid_pagination`, `invalid_fields_type`, …).
 See `test/errors_test.exs` "stale client hint" describe. The Ash errors that
@@ -476,42 +472,45 @@ multiple-member-keys error carries no hint either
 `action_not_found` also carries `details.suggestion` from the profile's
 `action_not_found_suggestion/0` (default
 `AshRpc.Profile.default_action_not_found_suggestion/0`). It is omitted when the
-callback returns `nil`, or when `show_error_details?/0` is false. See
+callback returns `nil`, and only sent when `show_error_details?/0` is true. See
 `test/errors_test.exs` "action_not_found suggestion".
 
 ## Internal names and developer details
 
-Some apps must send clients no implementation details (CWE-209). Built for
-0.3.0; tests in `test/error_details_test.exs` unless noted.
+Clients get no implementation details by default (CWE-209). Built for 0.3.0,
+the default since 0.4.0; tests in `test/error_details_test.exs` unless noted.
 
 - **No module names in built-in messages, always** (see "Behaviour worth
   knowing" under the protocol). Shipped as breaking commits
   (`fix(errors)!:`), so the changelog names the old messages for clients
   that match on text.
-- **`show_error_details?/0`, an optional profile callback, default `true`.**
-  `true` keeps every response as it was. Optional (`@optional_callbacks`;
-  `Errors` reads it through `function_exported?/3`, `use AshRpc.Profile`
-  defines it), so a `@behaviour`-only profile keeps compiling and its
-  responses don't change (`test/profile_test.exs` "a profile that doesn't
-  define show_error_details?/0 shows details"). Chosen over routing
-  `ErrorBuilder` errors through the handlers: one switch covers both error
-  sources, and handlers keep seeing only Ash errors and exceptions.
+- **`show_error_details?/0`, an optional profile callback, default `false`**
+  (`true` in 0.3.0), so an app that sets nothing exposes nothing and turns
+  details on for development. Optional (`@optional_callbacks`; `Errors` reads
+  it through `function_exported?/3`, `use AshRpc.Profile` defines it), and
+  taken as `false` for a `@behaviour`-only profile without it
+  (`test/profile_test.exs` "a profile that doesn't define
+  show_error_details?/0 hides details") and for a runtime without a profile.
+  `AshRpc.Test.Profile` returns `true`, so the suite checks the full errors.
+  Chosen over routing `ErrorBuilder` errors through the handlers: one switch
+  covers both error sources, and handlers keep seeing only Ash errors and
+  exceptions.
 - **One function applies it: `Errors.apply_details_setting/2`.** `to_errors/6`
-  calls it right after the protocol (or `raised_error/1`), before the policy
-  breakdown, the hint and the handlers; `ErrorBuilder.build_error_response/3`
+  calls it after the protocol (or `raised_error/1`) and the hint, before the
+  policy breakdown and the handlers; `ErrorBuilder.build_error_response/3`
   calls it on the map it builds (a list from `to_errors/6` already went
   through it, and a handler's additions must survive).
   `ErrorBuilder.input_error_at/3` doesn't: its one caller, the filter-value
   errors in `to_errors/6`, applies it after.
-- **With `false`, `details.suggestion` and `details.expected` are dropped
-  from every map**, built-in or from an app's own impl, before the handlers
-  (which may add one back). That includes the `action_not_found`
-  suggestion when `action_not_found_suggestion/0` returns text, and the
+- **With `false`, `details.suggestion`, `details.expected` and `details.hint`
+  are dropped from every map**, built-in or from an app's own impl, before
+  the handlers (which may add one back). That includes the `action_not_found`
+  suggestion when `action_not_found_suggestion/0` returns text, the
   `expected` on `invalid_filter_value`, `invalid_sort` and the param type
-  errors. Data keys stay (`reason`, `allowedFields`, `expectedMembers`, …),
-  and `details.hint` keeps following `stale_client_hint/0`. "every pipeline
-  reason loses its suggestion and expected" runs every `ErrorCases` reason
-  under both settings and checks nothing else changes.
+  errors, and the stale-client hint. Data keys stay (`reason`,
+  `allowedFields`, `expectedMembers`, …): a generated client already has those
+  names. "every pipeline reason loses its suggestion, expected and hint" runs
+  every `ErrorCases` reason under both settings and checks nothing else changes.
 - **With `false`, the `Exception.message/1` fallbacks become fixed
   messages.** The protocol only receives the exception, so an impl returns
   both: `message` as before plus `without_details`, a map of keys that
@@ -536,7 +535,7 @@ Some apps must send clients no implementation details (CWE-209). Built for
 
 Docs: the `AshRpc.Profile` callback, the `AshRpc.Error` "Error Format", the
 `AshRpc.ErrorBuilder` "Error handlers" section, `AshRpc.ErrorHandler` "The
-error", the guide's "Production errors" section
+error", the guide's "Errors in development" section
 (`documentation/building-an-extension.md`), `usage-rules.md` and the wire
 protocol's `details` row.
 

@@ -145,7 +145,7 @@ defmodule AshRpc.MixProject do
 
   defp deps do
     [
-      {:ash, "~> 3.40 and >= 3.40.1"},
+      {:ash, "~> 3.43 and >= 3.43.3"},
       {:jason, "~> 1.0"},
       {:plug, "~> 1.14", optional: true},
       {:phoenix, "~> 1.7", optional: true},

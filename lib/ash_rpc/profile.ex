@@ -21,10 +21,10 @@ defmodule AshRpc.Profile do
     * `stale_client_hint/0` returns `default_stale_client_hint/0`.
     * `action_not_found_suggestion/0` returns
       `default_action_not_found_suggestion/0`.
-    * `show_error_details?/0` returns `true`.
+    * `show_error_details?/0` returns `false`.
 
   A module that only declares `@behaviour AshRpc.Profile` must define the
-  first seven; `show_error_details?/0` is optional and taken as `true` when
+  first seven; `show_error_details?/0` is optional and taken as `false` when
   it isn't defined.
 
   `error_handler/1` and `show_raised_errors?/1` receive the entrypoint's
@@ -78,13 +78,15 @@ defmodule AshRpc.Profile do
   (`internal_error` for an exception that isn't an Ash error), and the
   exception still reaches the app's own error reporting:
 
-    * `AshRpc.Plug` sends that response, then reraises the exception with its
-      stacktrace, so `Plug.ErrorHandler`, Phoenix and error trackers that
-      wrap the endpoint (such as `Sentry.PlugCapture`) see it. They don't send
-      a second response: the connection is already sent.
+    * `AshRpc.Plug` sends that response with the exception's
+      `Plug.Exception.status/1` (500 for most), then reraises the exception
+      with its stacktrace, so `Plug.ErrorHandler`, Phoenix and error trackers
+      that wrap the endpoint (such as `Sentry.PlugCapture`) see it. They don't
+      send a second response: the connection is already sent.
     * `AshRpc.run_action/4`, `AshRpc.validate_action/4`,
-      `AshRpc.parse_action/4` and `AshRpc.Channel` log it with its stacktrace
-      and return the response, so a channel keeps running.
+      `AshRpc.parse_action/4` and `AshRpc.Channel` log it with its stacktrace,
+      and as `crash_reason` metadata, and return the response, so a channel
+      keeps running.
 
   When `false`, nothing is rescued: the exception propagates from all of
   them, and a channel process crashes.
@@ -95,7 +97,8 @@ defmodule AshRpc.Profile do
   `details.hint` on request errors that a client generated from an older
   manifest could cause: unknown actions, fields or inputs, a missing `fields`
   or `identity`, disabled filter or sort, denied loads, … (the types marked
-  *(hint)* in `AshRpc.ErrorBuilder`). Return `nil` to omit the hint.
+  *(hint)* in `AshRpc.ErrorBuilder`). Only sent when
+  `c:show_error_details?/0` is `true`. Return `nil` to omit the hint.
   """
   @callback stale_client_hint() :: String.t() | nil
 
@@ -110,7 +113,8 @@ defmodule AshRpc.Profile do
   end
 
   @doc """
-  `details.suggestion` on `action_not_found` errors. Return `nil` to omit it.
+  `details.suggestion` on `action_not_found` errors. Only sent when
+  `c:show_error_details?/0` is `true`. Return `nil` to omit it.
   """
   @callback action_not_found_suggestion() :: String.t() | nil
 
@@ -120,14 +124,14 @@ defmodule AshRpc.Profile do
     do: "Check that the action name matches a configured entrypoint"
 
   @doc """
-  Whether error responses may carry developer text. Return `false` to keep
-  everything but the error itself from the client:
+  Whether error responses may carry developer text. Defaults to `false`,
+  which keeps everything but the error itself from the client:
 
-    * `details.suggestion` and `details.expected` are removed from every
-      error, including those from the app's own `AshRpc.Error` impls and the
-      `action_not_found` suggestion of `c:action_not_found_suggestion/0`.
-      Other `details` keys stay, and `details.hint` follows
-      `c:stale_client_hint/0`.
+    * `details.suggestion`, `details.expected` and `details.hint` are removed
+      from every error, including those from the app's own `AshRpc.Error`
+      impls, the `action_not_found` suggestion of
+      `c:action_not_found_suggestion/0` and the hint of
+      `c:stale_client_hint/0`. Other `details` keys stay.
     * Built-in impls that would build their message from the exception
       (`Exception.message/1`) send a fixed one instead: `"%{field} is invalid"`
       for `Ash.Error.Changes.InvalidAttribute` and the `InvalidArgument`
@@ -142,7 +146,11 @@ defmodule AshRpc.Profile do
   Both happen before the error handlers run, so a handler sees the result
   and may add details back. `c:show_raised_errors?/1` `true` still sends an
   exception's own message, and `c:show_policy_breakdowns?/0` `true` the
-  policy breakdown. Defaults to `true`, which sends both.
+  policy breakdown.
+
+  Return `true` to send both, usually in development only:
+
+      def show_error_details?, do: Application.get_env(:my_app, :rpc_debug_errors?, false)
   """
   @callback show_error_details?() :: boolean()
 
@@ -179,7 +187,7 @@ defmodule AshRpc.Profile do
       def action_not_found_suggestion, do: AshRpc.Profile.default_action_not_found_suggestion()
 
       @impl AshRpc.Profile
-      def show_error_details?, do: true
+      def show_error_details?, do: false
 
       defoverridable error_handler: 1,
                      show_raised_errors?: 1,

@@ -67,7 +67,7 @@ defmodule AshRpc.PlugTest do
             end
           end)
 
-        assert_received {_ref, {200, headers, body}}
+        assert_received {_ref, {500, headers, body}}
 
         assert {"content-type", "application/json" <> _} =
                  List.keyfind(headers, "content-type", 0)
@@ -90,9 +90,36 @@ defmodule AshRpc.PlugTest do
         )
       end
 
-      assert_received {_ref, {200, _headers, body}}
+      assert_received {_ref, {500, _headers, body}}
       assert %{"success" => false} = Jason.decode!(body)
       refute_received {_ref, {_status, _headers, _body}}
+    end
+
+    @tag :capture_log
+    test "is a 500 when an action raised it" do
+      assert_raise Ash.Error.Unknown, ~r/catalog index corrupted at shard 7/, fn ->
+        AshRpc.Plug.run(post(%{"action" => "catalog_raise_unexpected"}), AshRpc.Test.Profile)
+      end
+
+      assert_received {_ref, {500, _headers, body}}
+
+      assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
+               Jason.decode!(body)
+    end
+
+    @tag :capture_log
+    test "is answered with the status it declares" do
+      assert_raise AshRpc.Test.ConflictError, "conflict", fn ->
+        AshRpc.Plug.run(
+          post(%{"action" => "create_post", "input" => %{}, "fields" => ["id"]}),
+          AshRpc.Test.ConflictingProfile
+        )
+      end
+
+      assert_received {_ref, {409, _headers, body}}
+
+      assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
+               Jason.decode!(body)
     end
 
     test "propagates before any response under rescue_exceptions? false" do
@@ -111,6 +138,16 @@ defmodule AshRpc.PlugTest do
         refute_received {_ref, {_status, _headers, _body}}
       end
     end
+  end
+
+  @tag :capture_log
+  test "an unexpected error the action returns, not raises, is a 200" do
+    conn = AshRpc.Plug.run(post(%{"action" => "catalog_return_error"}), AshRpc.Test.Profile)
+
+    assert conn.status == 200
+
+    assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
+             Jason.decode!(conn.resp_body)
   end
 
   test "untyped data Jason can't encode raises, and Plug answers 500" do

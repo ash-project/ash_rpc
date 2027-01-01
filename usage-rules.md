@@ -31,7 +31,9 @@ no DSL and no code generation. An extension wires it in four steps:
 
 Responses are always maps, never tuples:
 `%{"success" => true, "data" => …}` or `%{"success" => false, "errors" => [...]}`,
-with keys under the output formatter.
+with keys under the output formatter. `AshRpc.Plug` sends both with status 200;
+only an exception raised while handling the request gets its own status
+(`Plug.Exception.status/1`, 500 for most) and is reraised after the response.
 
 ## Do
 
@@ -74,6 +76,6 @@ with keys under the output formatter.
 - Don't change a cached manifest in tests. Decorate a fresh one, or use
   `AshRpc.Manifest.redecorate/2`, and pass it as the `:manifest` option.
 - Don't enable `show_raised_errors?/1` or `show_policy_breakdowns?/0` in
-  production: they expose internals. Where clients must see no
-  implementation details, also return `false` from `show_error_details?/0`
-  and `nil` from `stale_client_hint/0` and `action_not_found_suggestion/0`.
+  production: they expose internals. The same goes for
+  `show_error_details?/0`, which sends text for developers. All three default
+  to `false`.

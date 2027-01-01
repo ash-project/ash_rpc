@@ -81,7 +81,7 @@ end
 
 # 4. Transport
 AshRpc.run_action(MyExt.RpcProfile, conn_or_socket_or_context, params)
-AshRpc.Plug.run(conn, MyExt.RpcProfile)           # 200, JSON body (raises if untyped data can't be encoded)
+AshRpc.Plug.run(conn, MyExt.RpcProfile)           # JSON body; 200, or a raised exception's status (raises if untyped data can't be encoded)
 use AshRpc.Channel, profile: MyExt.RpcProfile     # "run" / "validate" events
 ```
 
@@ -280,9 +280,10 @@ term only logged server-side (so is a map or struct, through the
 `UnknownError` impl). Request errors that
 a stale client could cause carry `details.hint` from the profile's `stale_client_hint/0`,
 and `action_not_found` carries `details.suggestion` from `action_not_found_suggestion/0`.
-A profile's optional `show_error_details?/0` `false` drops `details.suggestion`
-and `details.expected` from every error and swaps the messages built-in impls
-take from Ash for fixed ones (an impl's `without_details` keys), in
+Unless a profile's optional `show_error_details?/0` is `true` (default `false`),
+`details.suggestion`, `details.expected` and `details.hint` are dropped from every
+error and the messages built-in impls take from Ash are swapped for fixed ones
+(an impl's `without_details` keys), in
 `Errors.apply_details_setting/2`, before the handlers.
 Errors built from pipeline reasons skip both handlers; the errors found inside a
 `filter` or `sort` value are Ash errors on the query and reach them
@@ -291,10 +292,11 @@ Exceptions raised during `run_action`/`validate_action` are logged with their
 stacktrace and returned as failures: `internal_error` for an exception that isn't
 an Ash error (wrapped in `UnknownError`, logged under its `errorId`, message never
 sent; `unknown_error` only under `show_raised_errors?`), otherwise the type its
-`AshRpc.Error` impl gives. `AshRpc.Plug` sends that failure and then reraises the
-exception instead of logging its stacktrace, so
-the app's error reporting sees it; a profile's `rescue_exceptions?/0` `false`
-rescues nothing (`test/plug_test.exs`, `test/channel_test.exs`). Building the
+`AshRpc.Error` impl gives. `AshRpc.Plug` sends that failure with the exception's
+`Plug.Exception.status/1` (500 for most) and then reraises the exception instead of
+logging its stacktrace, so the app's error reporting sees it; a profile's
+`rescue_exceptions?/0` `false` rescues nothing (`test/plug_test.exs`,
+`test/channel_test.exs`). Building the
 runtime comes first and isn't rescued: an undecorated manifest or a raising
 `manifest/0` raises, unlogged, and `manifest/0` runs once per request.
 A handler that raises, throws or returns neither a plain map nor `nil` (a struct included) fails closed
@@ -341,7 +343,7 @@ A handler that raises, throws or returns neither a plain map nor `nil` (a struct
 | A failed sign-in or bad token comes back as `internal_error` | The AshAuthentication impls only compile when `ash_authentication` is in the app's deps | Add `ash_authentication` to the app's deps and recompile ash_rpc (`mix deps.compile ash_rpc --force`) |
 | `invalid_query_opts` | Query envelope on a non-relationship or to-one field, `args` mixed with query opts, `page` mixed with bare `limit`/`offset`, a bare `limit`/`offset` that is not a non-negative integer, or a relationship envelope key that isn't an envelope option (`vars.keys`, as sent) | Use the envelope only on has_many/many_to_many; pick `page` or `limit`/`offset`; send integers ≥ 0; send only `fields`/`page`/`filter`/`sort`/`limit`/`offset` by their client names |
 | `invalid_filter` | A filter statement (the param, a list entry, an `and`/`or`/`not` operand, a relationship's condition) is a string, number or boolean, or an `and`/`or` is empty; or a list entry, operand or condition is null (a null `filter` param counts as absent); `path` locates it | Send a map (or a list of maps) of fields, relationships and `and`/`or`/`not` |
-| `invalid_filter_value` | An `in` given a non-list, a value an operator's own type can't cast (`isNil` takes a boolean, `contains` a string), or a value the field's type can't cast (`["a"]` for a string, `"abc"` for an integer); `path` ends at the operator, `details.expected` says what it takes. With `path` `["filter"]` and no `details.expected`: a value Ash itself rejected | Send a value of the shape the operator takes |
+| `invalid_filter_value` | An `in` given a non-list, a value an operator's own type can't cast (`isNil` takes a boolean, `contains` a string), or a value the field's type can't cast (`["a"]` for a string, `"abc"` for an integer); `path` ends at the operator, `details.expected` (under `show_error_details?/0` `true`) says what it takes. With `path` `["filter"]` and no `details.expected`: a value Ash itself rejected | Send a value of the shape the operator takes |
 | `unsortable_field` | A sort on a relationship, on a calculation with required arguments, or on a field the manifest marks unsortable (`details.reason`) | Sort on an attribute, aggregate or argument-free calculation |
 | `filter_not_supported` / `sort_not_supported` | `details.reason` `disabled`: the entrypoint sets `enable_filter?`/`enable_sort?: false`. `unsupported`: the param is on a non-list action (a `get?`/`get_by` entrypoint or a non-read action) or the relationship isn't filterable/sortable | Remove the param, or flip the entrypoint flag |
 | `pagination_not_supported` | `page` on a non-list action, a `page` map on an action without pagination, or nested `page` on a relationship whose read action has no pagination | Add pagination to that read action, or use bare `limit`/`offset` |

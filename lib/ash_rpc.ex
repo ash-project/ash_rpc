@@ -72,8 +72,9 @@ defmodule AshRpc do
       `:camel_case`), sometimes with `details` or `errorId`.
 
   An exception raised while handling the request is logged with its
-  stacktrace and returned as a failure, handled without a domain or Ash
-  context (`error_handler(nil)`, `show_raised_errors?(nil)`, context `%{}`).
+  stacktrace (and as `crash_reason` metadata, for error reporters) and
+  returned as a failure, handled without a domain or Ash context
+  (`error_handler(nil)`, `show_raised_errors?(nil)`, context `%{}`).
   An exception that isn't an Ash error becomes `internal_error`, with an
   `errorId` it is also logged under; with `show_raised_errors?(nil)` `true`
   it is `unknown_error` instead, and its message is shown. When the
@@ -286,7 +287,12 @@ defmodule AshRpc do
   defp logged({:ok, response}), do: response
 
   defp logged({:raised, response, exception, stacktrace}) do
-    Logger.error(Exception.format(:error, exception, stacktrace))
+    # `crash_reason` is the metadata Logger's handlers and error reporters read for a crash.
+    # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
+    Logger.error(Exception.format(:error, exception, stacktrace),
+      crash_reason: {exception, stacktrace}
+    )
+
     response
   end
 end
