@@ -39,10 +39,11 @@ defprotocol AshRpc.Error do
   In `:path`, `:fields` and `vars.field`, an atom is an internal name and is
   replaced by its client name; a string is a name as the client sent it and
   is kept. Values are then made JSON-safe: atoms become strings, tuples
-  lists, and structs other than dates, times, `Decimal` and `Ash.CiString`
-  the string `"#Module<>"`, so put plain values in `:vars`. On the wire every
-  key takes the output formatter (`shortMessage` under `:camel_case`), and
-  `internal_error` errors also carry `errorId`.
+  lists, a `Regex` its source pattern, and structs other than dates, times,
+  `Decimal` and `Ash.CiString` the string `"#Module<>"`, so put plain values
+  in `:vars`. On the wire every key takes the output formatter
+  (`shortMessage` under `:camel_case`), and `internal_error` errors also carry
+  `errorId`.
 
   ## Without an impl
 

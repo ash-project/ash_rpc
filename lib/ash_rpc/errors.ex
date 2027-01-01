@@ -56,8 +56,9 @@ defmodule AshRpc.Errors do
   # 7. `path`, `fields` and `vars.field` take client names (an atom is an
   #    internal name, a string is reported as sent), and values are made
   #    JSON-safe (`serialize_error/1`): atoms become strings, tuples lists,
-  #    keyword lists maps, and structs other than dates, times, `Decimal` and
-  #    `Ash.CiString` the string `"#Module<>"`.
+  #    keyword lists maps, a `Regex` its source pattern, and structs other
+  #    than dates, times, `Decimal` and `Ash.CiString` the string
+  #    `"#Module<>"`.
   #
   # Handlers therefore see internal names. A handler returning `nil` drops the
   # error and later handlers are skipped. A handler that raises, throws or
