@@ -270,8 +270,10 @@ accepted attributes combined, each with a resolved `%Ash.Info.Manifest.Type{}`),
 
 ### Errors
 `AshRpc.Errors.to_errors/6` converts errors to an Ash error class, unwraps them,
-and applies the `AshRpc.Error` protocol. It then applies `show_raised_errors?/1`
-and policy breakdowns (`show_policy_breakdowns?/0`), the resource-level handler,
+and applies the `AshRpc.Error` protocol. With the profile's `show_raised_errors?/0`
+`true`, the errors it would withhold (`UnknownError`, no impl, an impl that raises)
+get the exception's own message instead; every other error is the same either way.
+It then applies policy breakdowns (`show_policy_breakdowns?/0`), the resource-level handler,
 and finally the profile's `error_handler/1` for the domain. A handler that returns
 `nil` drops the error. Pipeline reasons such as
 `{:action_not_found, …}` become error maps in `ErrorBuilder`; a non-map reason

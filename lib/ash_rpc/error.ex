@@ -12,13 +12,7 @@ defprotocol AshRpc.Error do
   (see "Built-in impls"); add your own with `defimpl AshRpc.Error, for: …`.
 
   The map an impl returns then goes through the resource's and the profile's
-  error handlers (see `AshRpc.ErrorHandler`), unless the profile's
-  `c:AshRpc.Profile.show_raised_errors?/1` is true for the domain: then only
-  `:fields` and `:path` are taken from the impl, and `message` is the
-  exception's own message. An Ash error's `type` is then its underscored module
-  name; an exception that isn't an Ash error arrives wrapped in
-  `Ash.Error.Unknown.UnknownError`, so its `type` is `unknown_error`. The
-  handlers still run.
+  error handlers (see `AshRpc.ErrorHandler`).
 
   ## Error Format
 
@@ -55,6 +49,11 @@ defprotocol AshRpc.Error do
   impl gives `internal_error` the same way: the wrapped error is logged under
   the `error_id`, and its message never reaches the client. An impl that
   raises is logged and gives a generic error of type `error`.
+
+  When the profile's `c:AshRpc.Profile.show_raised_errors?/0` is `true`, these
+  three are sent with the exception's own message instead, and without an
+  `error_id`. The `type` is the exception's underscored module name, so
+  `unknown_error` for the wrapped ones. The handlers still run.
 
   ## Built-in impls
 

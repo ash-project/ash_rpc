@@ -17,7 +17,7 @@ defmodule AshRpc.ProfileTest do
 
   test "use AshRpc.Profile provides spec defaults" do
     assert Defaults.error_handler(nil) == AshRpc.DefaultErrorHandler
-    assert Defaults.show_raised_errors?(AshRpc.Test.Domain) == false
+    assert Defaults.show_raised_errors?() == false
     assert Defaults.show_policy_breakdowns?() == false
     assert Defaults.rescue_exceptions?() == true
     assert Defaults.stale_client_hint() == AshRpc.Profile.default_stale_client_hint()
@@ -35,7 +35,7 @@ defmodule AshRpc.ProfileTest do
     @impl true
     def error_handler(_domain), do: nil
     @impl true
-    def show_raised_errors?(_domain), do: false
+    def show_raised_errors?, do: false
     @impl true
     def show_policy_breakdowns?, do: false
     @impl true

@@ -41,7 +41,7 @@ defmodule AshRpc.ErrorDetailsTest do
     @impl AshRpc.Profile
     def show_error_details?, do: false
     @impl AshRpc.Profile
-    def show_raised_errors?(_domain), do: true
+    def show_raised_errors?, do: true
   end
 
   defmodule AppError do
@@ -157,10 +157,9 @@ defmodule AshRpc.ErrorDetailsTest do
       refute Map.has_key?(seen, :without_details)
     end
 
-    test "show_raised_errors? still sends the exception's own message" do
+    test "show_raised_errors? doesn't bring the exception's own message back" do
       error = Ash.Error.Query.NotFound.exception(resource: AshRpc.Test.Post)
-      [built] = errors(HiddenRaisingProfile, error)
-      assert built.message == Exception.message(error)
+      assert [%{message: "Not found"}] = errors(HiddenRaisingProfile, error)
     end
 
     test "a request through the pipeline gets the fixed message" do

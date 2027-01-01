@@ -25,8 +25,7 @@ defmodule AshRpc.Entrypoint do
       param. Unique: two wire entrypoints with one name raise `ArgumentError`
       at decoration, as does a name that isn't a string.
     * `domain` (`nil`) — passed as `domain:` to every Ash call the request
-      makes, and given to the profile's `c:AshRpc.Profile.error_handler/1`
-      and `c:AshRpc.Profile.show_raised_errors?/1`.
+      makes, and given to the profile's `c:AshRpc.Profile.error_handler/1`.
     * `resource`, `action` — the manifest entrypoint's resource and action
       name. A wire entrypoint on a resource the mapping source doesn't expose
       raises `ArgumentError` at decoration, unless its action is a generic

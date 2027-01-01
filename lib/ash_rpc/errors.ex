@@ -20,10 +20,10 @@ defmodule AshRpc.Errors do
   # Converts `errors` (an exception, an Ash error class, or a list of them)
   # into a list of atom-keyed error maps, the shape `AshRpc.Error` describes.
   #
-  # `domain` selects the profile's handler and `show_raised_errors?/1` answer;
-  # `resource` selects the resource handler and, with `action`, the client
-  # names in `path`, `fields` and `vars.field`; `context` (the request's Ash
-  # context) is passed to the handlers.
+  # `domain` selects the profile's handler; `resource` selects the resource
+  # handler and, with `action`, the client names in `path`, `fields` and
+  # `vars.field`; `context` (the request's Ash context) is passed to the
+  # handlers.
   #
   # 1. `Ash.Error.to_error_class/1`. An exception that is not an Ash error, or
   #    any other term, becomes `Ash.Error.Unknown.UnknownError`
@@ -32,13 +32,12 @@ defmodule AshRpc.Errors do
   #    into its step's error), and bread crumbs are cleared.
   # 3. The error map. An `AshRpc.FilterInput.InvalidValue` is rendered by
   #    `AshRpc.ErrorBuilder` from its reason, under its path, whatever the
-  #    profile says. Otherwise, when the profile's `show_raised_errors?/1` is
-  #    true for `domain`, `message` is the exception's message and `type` its
-  #    underscored module name, whatever its `AshRpc.Error` impl says; only
-  #    `fields` and `path` come from the impl, if there is one. Otherwise
-  #    its `AshRpc.Error` impl builds it. An error with no impl is
-  #    `internal_error` with an `error_id`, under which it is logged; an impl
-  #    that raises gives a generic `error`.
+  #    profile says. Otherwise its `AshRpc.Error` impl builds it. An error
+  #    with no impl is `internal_error` with an `error_id`, under which it is
+  #    logged; an impl that raises gives a generic `error`. When the profile's
+  #    `show_raised_errors?/0` is true, those two and `UnknownError` get the
+  #    exception's message instead, with its underscored module name as `type`
+  #    and no `error_id`; only a raising impl is still logged.
   # 4. Unknown inputs, filter/sort fields and filter operators get the
   #    profile's `stale_client_hint/0` in `details.hint`.
   #    The profile's `show_error_details?/0` (`apply_details_setting/2`):
@@ -149,15 +148,9 @@ defmodule AshRpc.Errors do
 
   defp process_single_error(error, runtime, domain, resource, context) do
     transformed_error =
-      cond do
-        match?(%InvalidFilterValue{}, error) ->
-          invalid_filter_value(error, runtime, resource)
-
-        profile_show_raised_errors?(runtime, domain) and is_exception(error) ->
-          raised_error(error)
-
-        true ->
-          protocol_error(error)
+      case error do
+        %InvalidFilterValue{} -> invalid_filter_value(error, runtime, resource)
+        _ -> error_map(error, show_raised_errors?(runtime))
       end
 
     transformed_error =
@@ -194,8 +187,33 @@ defmodule AshRpc.Errors do
     ErrorBuilder.input_error_at(runtime, reason, client_path)
   end
 
-  # show_raised_errors? exposes the actual exception message. Where the error
-  # is (`fields` and `path`) still comes from its impl.
+  # The impl's map, unless the error's details would be withheld from the
+  # client: an UnknownError, an error without an impl, or one whose impl raises.
+  # `show_raised_errors?/0` shows those with the exception's own message.
+  # UnknownError is matched ahead of its impl, which logs the wrapped error
+  # under an id that the shown error doesn't carry.
+  defp error_map(%Ash.Error.Unknown.UnknownError{} = error, true), do: raised_error(error)
+
+  defp error_map(error, show_raised?) do
+    if ErrorProtocol.impl_for(error) do
+      try do
+        ErrorProtocol.to_error(error)
+      rescue
+        e ->
+          Logger.warning("""
+          Failed to transform error via protocol: #{inspect(e)}
+          Original error: #{inspect(error)}
+          """)
+
+          if show_raised?, do: raised_error(error), else: fallback_error_response(error)
+      end
+    else
+      if show_raised? and is_exception(error),
+        do: raised_error(error),
+        else: handle_unimplemented_error(error)
+    end
+  end
+
   defp raised_error(error) do
     name = error.__struct__ |> Module.split() |> List.last()
 
@@ -207,39 +225,6 @@ defmodule AshRpc.Errors do
       fields: [],
       path: Map.get(error, :path, [])
     }
-    |> Map.merge(raised_location(error))
-  end
-
-  # The UnknownError impl logs the error under an id that a raised error
-  # doesn't carry, and it has no fields.
-  defp raised_location(%Ash.Error.Unknown.UnknownError{}), do: %{}
-
-  # Both come from the impl: fields are named against the node the path ends
-  # at, and an impl may change the path.
-  defp raised_location(error) do
-    if ErrorProtocol.impl_for(error) do
-      error |> protocol_error() |> Map.take([:fields, :path])
-    else
-      %{}
-    end
-  end
-
-  defp protocol_error(error) do
-    if ErrorProtocol.impl_for(error) do
-      try do
-        ErrorProtocol.to_error(error)
-      rescue
-        e ->
-          Logger.warning("""
-          Failed to transform error via protocol: #{inspect(e)}
-          Original error: #{inspect(error)}
-          """)
-
-          fallback_error_response(error)
-      end
-    else
-      handle_unimplemented_error(error)
-    end
   end
 
   # `{:ok, map | nil}`, or `{:failed, internal_error}` when the handler raises,
@@ -375,10 +360,8 @@ defmodule AshRpc.Errors do
     end
   end
 
-  defp profile_show_raised_errors?(%{profile: nil}, _domain), do: false
-
-  defp profile_show_raised_errors?(%{profile: profile}, domain),
-    do: profile.show_raised_errors?(domain)
+  defp show_raised_errors?(%{profile: nil}), do: false
+  defp show_raised_errors?(%{profile: profile}), do: profile.show_raised_errors?()
 
   defp handle_unimplemented_error(error) when is_exception(error) do
     uuid = Ash.UUID.generate()

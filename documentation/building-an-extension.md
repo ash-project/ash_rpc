@@ -152,19 +152,23 @@ defmodule MyExt.RpcProfile do
 end
 ```
 
-- `c:AshRpc.Profile.error_handler/1` and
-  `c:AshRpc.Profile.show_raised_errors?/1` get the entrypoint's `domain`
+- `c:AshRpc.Profile.error_handler/1` gets the entrypoint's `domain`
   for errors from running or validating the action, an exception raised
   while `AshRpc.validate_action/4` builds the query or changeset included.
-  They get `nil` for an exception that escapes the request's handling to
+  It gets `nil` for an exception that escapes the request's handling to
   `AshRpc.run_action/4` or `AshRpc.validate_action/4`, and for
   `AshRpc.error_response/3`.
   See `AshRpc.ErrorHandler` for which errors reach a handler: of the ones
   ash_rpc finds while parsing a request, only the errors inside a `filter`
   or `sort` value do, with the entrypoint's domain.
-- `c:AshRpc.Profile.show_raised_errors?/1` and
-  `c:AshRpc.Profile.show_policy_breakdowns?/0` expose internals. Enable them
-  in development only.
+- `c:AshRpc.Profile.show_raised_errors?/0` (default `false`) sends the
+  exception's own message for errors that are otherwise withheld: crashes and
+  other unknown errors, Ash errors without an `AshRpc.Error` impl, and errors
+  whose impl raises. Every other error is the same either way, so client code
+  that checks `type` sees the same known errors in development and production.
+- `c:AshRpc.Profile.show_policy_breakdowns?/0` (default `false`) makes a
+  policy error's message Ash's policy breakdown.
+- Both expose internals. Enable them in development only.
 - `c:AshRpc.Profile.rescue_exceptions?/0` (default `true`) turns an
   exception raised while handling a request into a failure response.
   `AshRpc.Plug` sends that response with the exception's status
@@ -204,7 +208,7 @@ defmodule MyApp.RpcProfile do
   def show_policy_breakdowns?, do: debug_errors?()
 
   @impl true
-  def show_raised_errors?(_domain), do: debug_errors?()
+  def show_raised_errors?, do: debug_errors?()
 
   # config/dev.exs: config :my_app, rpc_debug_errors?: true
   defp debug_errors?, do: Application.get_env(:my_app, :rpc_debug_errors?, false)

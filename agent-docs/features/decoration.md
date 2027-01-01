@@ -222,7 +222,7 @@ The per-action contract returned by `entrypoint/1`. Defaults are from
 | Field | Default | Runtime effect |
 |-------|---------|----------------|
 | `name` | — | Wire action name; key in `custom.ash_rpc.entrypoints`, matched against `params["action"]`. A duplicate or non-string name raises `ArgumentError` at decoration |
-| `domain` | `nil` | Passed as `domain:` to every Ash call the request makes (`run_action` and `validate_action`), and in the error scope, where it selects the profile's `error_handler/1` and `show_raised_errors?/1` ([errors](errors.md)) |
+| `domain` | `nil` | Passed as `domain:` to every Ash call the request makes (`run_action` and `validate_action`), and in the error scope, where it selects the profile's `error_handler/1` ([errors](errors.md)) |
 | `resource` | — | Resource the action runs on |
 | `action` | — | Action name, resolved through `AshRpc.Introspection.get_action!/3` on the runtime's action lookup |
 | `read_action` | `nil` | Read action used to load the update/destroy target (also in `validate_action`); `nil` = the resource's primary read ([pipeline](pipeline.md)) |

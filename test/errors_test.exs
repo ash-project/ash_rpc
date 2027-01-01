@@ -66,11 +66,20 @@ defmodule AshRpc.ErrorsTest do
     def drop(_error, _context), do: nil
   end
 
+  # Unwrapped into its `errors`, which may hold anything.
+  defmodule WrappingError do
+    use Splode.Error, fields: [:errors], class: :invalid
+    def message(_error), do: "wrapping"
+  end
+
+  defmodule DefaultProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+  end
+
   defmodule RaisingDetailProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
     @impl AshRpc.Profile
-    def show_raised_errors?(AshRpc.Test.Domain), do: true
-    def show_raised_errors?(_), do: false
+    def show_raised_errors?, do: true
   end
 
   defmodule BreakdownProfile do
@@ -104,6 +113,19 @@ defmodule AshRpc.ErrorsTest do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
     @impl AshRpc.Profile
     def error_handler(_domain), do: ModuleHandler
+  end
+
+  # Every development setting on, with a handler.
+  defmodule DevelopmentProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def error_handler(_domain), do: ModuleHandler
+    @impl AshRpc.Profile
+    def show_raised_errors?, do: true
+    @impl AshRpc.Profile
+    def show_policy_breakdowns?, do: true
+    @impl AshRpc.Profile
+    def show_error_details?, do: true
   end
 
   defmodule NoHandlerProfile do
@@ -397,53 +419,22 @@ defmodule AshRpc.ErrorsTest do
     end
   end
 
-  @tag :capture_log
-  test "show_raised_errors? exposes the exception message for that domain only" do
-    rt = Runtime.new(RaisingDetailProfile)
-    error = NoImplError.exception(path: [:post])
-
-    assert Errors.to_errors(rt, error, AshRpc.Test.Domain) == [
-             %{
-               message: "kaboom",
-               short_message: "NoImplError",
-               type: "no_impl_error",
-               vars: %{},
-               fields: [],
-               path: ["post"]
-             }
-           ]
-
-    assert [%{type: "internal_error"}] = Errors.to_errors(rt, error, nil)
-  end
-
-  describe "show_raised_errors? takes fields and path from the impl" do
-    defp raised(error, resource \\ nil, action \\ nil) do
-      [error] =
-        Errors.to_errors(
-          Runtime.new(RaisingDetailProfile),
-          error,
-          AshRpc.Test.Domain,
-          resource,
-          action
-        )
-
-      error
+  describe "show_raised_errors? leaves an error with an impl alone" do
+    defp errors_for(profile, error, resource \\ nil, action \\ nil) do
+      Errors.to_errors(Runtime.new(profile), error, AshRpc.Test.Domain, resource, action)
     end
 
-    test "the message and type stay the exception's own" do
-      error = Ash.Error.Changes.Required.exception(field: :title, type: :attribute)
-
-      assert raised(error) == %{
-               message: "attribute title is required",
-               short_message: "Required",
-               type: "required",
-               vars: %{},
-               fields: ["title"],
-               path: []
-             }
+    test "a policy error and a custom error" do
+      for {error, type} <- [
+            {policy_error(), "forbidden"},
+            {CustomError.exception(text: "custom text"), "custom"}
+          ] do
+        assert [%{type: ^type}] = shown = errors_for(RaisingDetailProfile, error)
+        assert shown == errors_for(DefaultProfile, error)
+      end
     end
 
-    test "they take client names" do
+    test "an error with vars, fields and a path, under their client names" do
       error =
         Ash.Error.Changes.InvalidAttribute.exception(
           field: :is_complete?,
@@ -451,34 +442,100 @@ defmodule AshRpc.ErrorsTest do
           message: "is invalid"
         )
 
-      assert %{path: ["stats"], fields: ["isComplete"]} =
-               raised(error, AshRpc.Test.Intake, :create)
+      assert [
+               %{
+                 type: "invalid_attribute",
+                 path: ["stats"],
+                 fields: ["isComplete"],
+                 vars: %{field: "isComplete"}
+               }
+             ] = shown = errors_for(RaisingDetailProfile, error, AshRpc.Test.Intake, :create)
+
+      assert shown == errors_for(DefaultProfile, error, AshRpc.Test.Intake, :create)
     end
 
-    test "an impl that adjusts the path is followed" do
-      error = Ash.Error.Invalid.NoSuchInput.exception(input: "nope", path: [0])
-
-      assert %{type: "no_such_input", path: [], fields: ["nope"]} = raised(error)
+    test "the errors of a request with a missing input or a bad filter value" do
+      for {params, type} <- [
+            {%{"action" => "create_post", "input" => %{}, "fields" => ["id"]}, "required"},
+            {%{
+               "action" => "list_posts",
+               "filter" => %{"title" => %{"in" => "x"}},
+               "fields" => ["id"]
+             }, "invalid_filter_value"}
+          ] do
+        shown = AshRpc.run_action(RaisingDetailProfile, %AshRpc.Context{}, params)
+        assert %{"success" => false, "errors" => errors} = shown
+        assert type in Enum.map(errors, & &1["type"])
+        assert shown == AshRpc.run_action(DefaultProfile, %AshRpc.Context{}, params)
+      end
     end
 
-    test "an impl that raises leaves the exception's message, without fields" do
-      log =
-        capture_log(fn ->
-          assert %{message: "own message", type: "raising_impl_error", fields: [], path: ["post"]} =
-                   raised(RaisingImplError.exception(path: [:post]))
-        end)
+    test "with every development setting on, a policy error is 'forbidden' with its breakdown" do
+      assert [%{type: "forbidden", short_message: "Forbidden", message: message}] =
+               errors_for(DevelopmentProfile, policy_error())
+
+      assert message =~ "Policy Breakdown"
+    end
+  end
+
+  describe "show_raised_errors? shows the exception's message" do
+    test "for an error without an impl, unlogged" do
+      error = NoImplError.exception(path: [:post])
+
+      {errors, log} = with_log(fn -> errors_for(RaisingDetailProfile, error) end)
+
+      assert errors == [
+               %{
+                 message: "kaboom",
+                 short_message: "NoImplError",
+                 type: "no_impl_error",
+                 vars: %{},
+                 fields: [],
+                 path: ["post"]
+               }
+             ]
+
+      refute log =~ "Unhandled error in RPC"
+
+      {errors, log} = with_log(fn -> errors_for(DefaultProfile, error) end)
+      assert [%{type: "internal_error", path: ["post"]}] = errors
+      assert log =~ "Unhandled error in RPC"
+    end
+
+    test "for an error whose impl raises, and the failure is logged" do
+      error = RaisingImplError.exception(path: [:post])
+
+      {errors, log} = with_log(fn -> errors_for(RaisingDetailProfile, error) end)
+
+      assert errors == [
+               %{
+                 message: "own message",
+                 short_message: "RaisingImplError",
+                 type: "raising_impl_error",
+                 vars: %{},
+                 fields: [],
+                 path: ["post"]
+               }
+             ]
 
       assert log =~ "Failed to transform error via protocol"
     end
 
-    test "a request with a missing input names it" do
-      params = %{"action" => "create_post", "input" => %{}, "fields" => ["id"]}
+    test "before the error handlers, which see and can change it" do
+      assert [%{type: "no_impl_error", message: "Handled: kaboom"}] =
+               errors_for(DevelopmentProfile, NoImplError.exception([]))
 
-      assert %{"success" => false, "errors" => errors} =
-               AshRpc.run_action(RaisingDetailProfile, %AshRpc.Context{}, params)
+      assert_received {:module_handler_called, %{}}
+    end
 
-      assert %{"message" => "attribute title is required", "fields" => ["title"]} =
-               Enum.find(errors, &(&1["type"] == "required"))
+    @tag :capture_log
+    test "but not for a term that isn't an exception, found inside an error" do
+      error = WrappingError.exception(errors: [{:lock_timeout, "ledger 4711"}])
+
+      assert [%{type: "internal_error", message: message}] =
+               errors_for(RaisingDetailProfile, error)
+
+      refute message =~ "ledger"
     end
   end
 
@@ -915,10 +972,25 @@ defmodule AshRpc.ErrorsTest do
       assert log =~ ~r/Error ID: #{error_id}.*RuntimeError.*catalog index corrupted at shard 7/s
     end
 
+    test "show_raised_errors? shows the message of a RuntimeError raised from a generic action" do
+      {response, _log} =
+        with_log(fn ->
+          AshRpc.run_action(RaisingDetailProfile, %AshRpc.Context{}, %{
+            "action" => "catalog_raise_unexpected"
+          })
+        end)
+
+      assert %{"success" => false, "errors" => [error]} = response
+      assert %{"type" => "unknown_error", "shortMessage" => "UnknownError"} = error
+      assert error["message"] =~ "catalog index corrupted at shard 7"
+      refute Map.has_key?(error, "errorId")
+    end
+
     test "show_raised_errors? still shows the wrapped message, unlogged" do
       for error <- [
             run_step_error(RuntimeError.exception("shown lock held by pid 4711")),
-            RuntimeError.exception("shown lock held by pid 4711")
+            RuntimeError.exception("shown lock held by pid 4711"),
+            "shown lock held by pid 4711"
           ] do
         {[response], log} = unexpected(RaisingDetailProfile, error, AshRpc.Test.Domain)
 

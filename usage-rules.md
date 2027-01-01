@@ -21,7 +21,7 @@ no DSL and no code generation. An extension wires it in four steps:
    `AshRpc.Manifest.Decorator.decorate(manifest, MyExt.MappingSource)`. Build
    it once and cache it; a module exporting `manifest/0` serves it.
 3. **Profile**: `use AshRpc.Profile, manifest: MyExt.Manifest`, overriding
-   `error_handler/1`, `show_raised_errors?/1`, `show_policy_breakdowns?/0`,
+   `error_handler/1`, `show_raised_errors?/0`, `show_policy_breakdowns?/0`,
    `rescue_exceptions?/0`, `stale_client_hint/0`,
    `action_not_found_suggestion/0` or `show_error_details?/0` as needed.
 4. **Transport**: `AshRpc.Plug.run/2` / `validate/2` in a controller,
@@ -75,7 +75,7 @@ only an exception raised while handling the request gets its own status
   `AshRpc.ClientNames`.
 - Don't change a cached manifest in tests. Decorate a fresh one, or use
   `AshRpc.Manifest.redecorate/2`, and pass it as the `:manifest` option.
-- Don't enable `show_raised_errors?/1` or `show_policy_breakdowns?/0` in
+- Don't enable `show_raised_errors?/0` or `show_policy_breakdowns?/0` in
   production: they expose internals. The same goes for
   `show_error_details?/0`, which sends text for developers. All three default
   to `false`.

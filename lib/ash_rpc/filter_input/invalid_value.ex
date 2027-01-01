@@ -8,7 +8,7 @@ defmodule AshRpc.FilterInput.InvalidValue do
   # An invalid part of a filter, raised by `AshRpc.FilterInput` and added to
   # the query as an Ash error, so it reaches the error handlers.
   # `AshRpc.Errors` renders `reason` with `AshRpc.ErrorBuilder` under `path`
-  # (whatever the profile's `show_raised_errors?/1` says):
+  # (whatever the profile's `show_raised_errors?/0` says):
   #
   # - `{:unknown_input, key, path}` and the union reasons
   #   `{:invalid_union_input, :not_a_map, path}`,

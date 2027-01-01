@@ -154,9 +154,9 @@ Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
   union) is an `AshRpc.FilterInput.InvalidValue` carrying the
   `format_input/3` reason and the filter path as sent (`[:filter, "stats",
   "eq"]`, relationships, `and`/`or`/`not` and list indexes included).
-  `AshRpc.Errors` renders it with `ErrorBuilder`, ahead of
-  `show_raised_errors?`: an unknown key is `unknown_input` with the stale-client
-  hint, `path` the filter path plus the key's parents in the value
+  `AshRpc.Errors` renders it with `ErrorBuilder`, whatever
+  `show_raised_errors?/0` says: an unknown key is `unknown_input` with the
+  stale-client hint, `path` the filter path plus the key's parents in the value
   (`["filter", "stats", "eq"]`), `fields` the key as sent
   (`test/filter_sort_test.exs` "an unknown key in a filter value"). A
   calculation `input` argument name that isn't a client name is the same
@@ -269,10 +269,10 @@ Behaviour worth knowing (`test/error_protocol_test.exs` unless noted):
   InvalidQuery without a message gets a static one, not the inspected struct").
 - An impl that raises falls back to a generic `type: "error"`, `"something went
   wrong"` map that keeps the exception's path ("a raising AshRpc.Error impl"
-  describe).
+  describe), or to the exception's own message under `show_raised_errors?/0`.
 - A Splode/Ash-class exception with no impl becomes `internal_error` with a
   fresh `errorId`; the full exception is only logged (`test/errors_test.exs`
-  "show_raised_errors? exposes the exception message for that domain only"). A
+  "for an error without an impl, unlogged"). A
   plain exception (e.g. `RuntimeError`, raised or inside a Reactor
   `RunStepError`) is first wrapped by `Ash.Error.to_error_class/1` in
   `UnknownError`, whose impl (`Errors.unknown_error/1`) logs the wrapped
@@ -316,21 +316,22 @@ found inside a `filter` or `sort` value: `parse_request` keeps them in
 `query_errors`, and they reach `to_errors/6` from stage 2, scoped to the
 request. Exceptions rescued at the top level of `run_action` /
 `validate_action` or passed to `error_response/3` get `nil` for all of them
-(and `%{}` context), so the profile sees `error_handler(nil)` /
-`show_raised_errors?(nil)`. No other `parse_request` failure reaches
-`to_errors/6`: its reasons are built by `ErrorBuilder` and skip the handlers.
+(and `%{}` context), so the profile sees `error_handler(nil)`. No other
+`parse_request` failure reaches `to_errors/6`: its reasons are built by
+`ErrorBuilder` and skip the handlers.
 The order is:
 
 1. `Ash.Error.to_error_class/1`.
 2. Unwrap nested `errors` lists into single errors.
 3. Per error: an `AshRpc.FilterInput.InvalidValue` is rendered by
    `ErrorBuilder` from its reason, whatever the profile says. Otherwise the
-   protocol, or, when the profile's `show_raised_errors?(domain)` is true and
-   the error is an exception, the raw exception message (`type` is the
-   underscored name of the unwrapped error, so a non-Ash exception, wrapped
-   in `UnknownError` by step 1, stays `unknown_error`), with `fields` and
-   `path` from the impl. `UnknownError`'s impl isn't called for them: it logs
-   the error under an id this map doesn't carry.
+   protocol. When the profile's `show_raised_errors?/0` is true, the errors
+   whose details it would withhold get the raw exception message instead:
+   `UnknownError` (every non-Ash exception or term, wrapped by step 1), an
+   exception without an impl, and one whose impl raises. Their `type` is the
+   underscored name of the unwrapped error, so `unknown_error` for the first,
+   `fields` is empty and `path` is the exception's. `UnknownError`'s impl
+   isn't called then: it logs the error under an id this map doesn't carry.
 4. The unknown-name errors get the stale-client hint. Then
    `Errors.apply_details_setting/2`: unless the profile's optional
    `show_error_details?/0` is true, the map's `without_details` keys replace
@@ -384,8 +385,10 @@ Asserted in `test/errors_test.exs`:
   that is neither a map nor `nil`, a struct, on the wire as JSON and through
   `AshRpc.Plug`, and the profile handler skipped after a resource handler
   fails)
-- "show_raised_errors? exposes the exception message for that domain only"
-- `describe "show_raised_errors? takes fields and path from the impl"`
+- `describe "show_raised_errors? leaves an error with an impl alone"` (the
+  same map with the setting on and off)
+- `describe "show_raised_errors? shows the exception's message"` and "an
+  unexpected exception or term" (the withheld errors)
 - "policy errors are 'forbidden' unless the profile shows breakdowns" (the
   profile handler sees the breakdown message, so breakdowns are applied before
   handlers)
@@ -529,9 +532,20 @@ the default since 0.4.0; tests in `test/error_details_test.exs` unless noted.
   `without_details` too; it is documented in the protocol's "Error Format".
   Rejected: templates keyed by error type in `AshRpc.Errors` (a second list
   to keep in step) and `to_error/2` (breaks every app impl).
-- `show_raised_errors?/1` true still sends the exception's own message, and
-  `show_policy_breakdowns?/0` true the breakdown: they are the development
-  overrides.
+- **Each development setting has one job.** `show_error_details?/0` adds
+  developer text to known errors, `show_policy_breakdowns?/0` the breakdown to
+  policy errors, and `show_raised_errors?/0` the message of errors that are
+  otherwise withheld. An app can put all three behind one switch without any
+  known error changing its `type`. Before 0.5.0
+  `show_raised_errors?/1` replaced the `type`, `message` and `vars` of every
+  exception, so client code that checks `type` behaved differently in
+  development.
+- **`show_raised_errors?/0` is profile-wide; `error_handler/1` is per domain.**
+  Who may see internals depends on the user or the endpoint, which can have
+  its own profile. Per domain the setting also missed crashes: Ash reraises an
+  exception out of the action, and `AshRpc` then handles it without a domain.
+  Translating or redacting one domain's errors is useful in production, so the
+  handler keeps its argument.
 
 Docs: the `AshRpc.Profile` callback, the `AshRpc.Error` "Error Format", the
 `AshRpc.ErrorBuilder` "Error handlers" section, `AshRpc.ErrorHandler` "The
