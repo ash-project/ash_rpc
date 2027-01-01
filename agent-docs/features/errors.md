@@ -314,11 +314,15 @@ errors, `domain` is `entrypoint.domain`, `resource` and `action` come from the
 request and `context` is the request's Ash context. That includes the errors
 found inside a `filter` or `sort` value: `parse_request` keeps them in
 `query_errors`, and they reach `to_errors/6` from stage 2, scoped to the
-request. Exceptions rescued at the top level of `run_action` /
-`validate_action` or passed to `error_response/3` get `nil` for all of them
-(and `%{}` context), so the profile sees `error_handler(nil)`. No other
-`parse_request` failure reaches `to_errors/6`: its reasons are built by
-`ErrorBuilder` and skip the handlers.
+request. So do exceptions raised once the request is parsed: `run_action`
+rescues stages 2-4, and `AshRpc.Validation` its own, with the request's scope.
+Exceptions raised while parsing, or passed to `error_response/3`, get `nil`
+for all of them (and `%{}` context), so the profile sees `error_handler(nil)`.
+So does an exception from handling an error under that scope (a profile's
+`error_handler/1` that raises for the domain), which `run_action`'s outer
+rescue answers (`test/run_action_test.exs` "exceptions raised while handling a
+request"). No other `parse_request` failure reaches `to_errors/6`: its reasons
+are built by `ErrorBuilder` and skip the handlers.
 The order is:
 
 1. `Ash.Error.to_error_class/1`.
@@ -542,10 +546,10 @@ the default since 0.4.0; tests in `test/error_details_test.exs` unless noted.
   development.
 - **`show_raised_errors?/0` is profile-wide; `error_handler/1` is per domain.**
   Who may see internals depends on the user or the endpoint, which can have
-  its own profile. Per domain the setting also missed crashes: Ash reraises an
-  exception out of the action, and `AshRpc` then handles it without a domain.
-  Translating or redacting one domain's errors is useful in production, so the
-  handler keeps its argument.
+  its own profile, not on the domain. Keeping internals from the client is the
+  defaults' job. The handler is for an app's own wording, translation or error
+  codes, which can differ per domain, and its context doesn't name the domain,
+  so it keeps its argument.
 
 Docs: the `AshRpc.Profile` callback, the `AshRpc.Error` "Error Format", the
 `AshRpc.ErrorBuilder` "Error handlers" section, `AshRpc.ErrorHandler` "The

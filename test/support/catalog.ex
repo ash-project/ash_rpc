@@ -45,6 +45,15 @@ defmodule AshRpc.Test.Catalog do
       run fn _input, _context -> raise "catalog index corrupted at shard 7" end
     end
 
+    # Raises an Ash error that names an argument with a client name of its own.
+    action :raise_invalid_argument, :string do
+      argument :shelf_code, :string
+
+      run fn _input, _context ->
+        raise Ash.Error.Action.InvalidArgument, field: :shelf_code, message: "is not in use"
+      end
+    end
+
     action :return_error, :string do
       run fn _input, _context -> {:error, "catalog index offline"} end
     end
@@ -481,6 +490,12 @@ defmodule AshRpc.Test.Catalog do
         {:ok, %{voucher_code: voucher.voucher_code, post_id: voucher.post_id}}
       end
     end
+  end
+
+  # The resource's error handler: tells the process in the Ash context.
+  def handle_rpc_error(error, context) do
+    with %{rpc_error_listener: pid} <- context, do: send(pid, {:resource_handler, error.type})
+    error
   end
 
   @doc false

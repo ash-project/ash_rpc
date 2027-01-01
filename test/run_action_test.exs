@@ -64,6 +64,18 @@ defmodule AshRpc.RunActionTest do
 
   # Each manifest/0 call is reported to the calling (test) process, so the
   # count is per test even with async: true.
+  defmodule ReportingProfile do
+    use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+
+    @impl AshRpc.Profile
+    def error_handler(domain), do: {__MODULE__, :report, [domain]}
+
+    def report(error, context, domain) do
+      send(self(), {:profile_handler, domain, error.type, context})
+      error
+    end
+  end
+
   defmodule CountingProfile do
     use AshRpc.Profile
 
@@ -160,6 +172,58 @@ defmodule AshRpc.RunActionTest do
 
         assert manifest_calls() == 1
       end
+    end
+
+    @tag capture_log: true
+    test "from an action, they reach the handlers as a returned error does" do
+      context = %{rpc_error_listener: self()}
+
+      for action <- ["catalog_raise_unexpected", "catalog_return_error"] do
+        assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
+                 AshRpc.run_action(
+                   ReportingProfile,
+                   %AshRpc.Context{context: context},
+                   %{"action" => action}
+                 )
+
+        assert_received {:resource_handler, "internal_error"}
+        assert_received {:profile_handler, AshRpc.Test.Domain, "internal_error", ^context}
+      end
+    end
+
+    @tag capture_log: true
+    test "from an action, an Ash error names its fields for the client" do
+      assert %{"success" => false, "errors" => [error]} =
+               AshRpc.run_action(@profile, ctx(), %{"action" => "catalog_raise_invalid_argument"})
+
+      assert %{
+               "type" => "invalid_argument",
+               "message" => "is not in use",
+               "fields" => ["shelf"],
+               "vars" => %{"field" => "shelf"}
+             } = error
+    end
+
+    @tag capture_log: true
+    test "while the request is parsed, they reach the handler without a domain or context" do
+      entrypoint = %{@missing_entrypoint | domain: AshRpc.Test.Domain}
+      source = %AshRpc.Context{context: %{rpc_error_listener: self()}}
+
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4, &AshRpc.parse_action/4] do
+        assert %{"success" => false} = fun.(ReportingProfile, source, %{}, entrypoint: entrypoint)
+        assert_received {:profile_handler, nil, "internal_error", context}
+        assert context == %{}
+      end
+    end
+
+    # The profile's error_handler/1 raises for the domain, so the exception
+    # can't be handled under it.
+    @tag capture_log: true
+    test "from an action, they are answered when the domain's handler lookup raises" do
+      assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
+               AshRpc.run_action(AshRpc.Test.ConflictingProfile, ctx(), %{
+                 "action" => "catalog_raise_unexpected"
+               })
     end
 
     test "under rescue_exceptions? false they propagate unlogged" do

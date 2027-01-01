@@ -152,12 +152,13 @@ defmodule MyExt.RpcProfile do
 end
 ```
 
-- `c:AshRpc.Profile.error_handler/1` gets the entrypoint's `domain`
-  for errors from running or validating the action, an exception raised
-  while `AshRpc.validate_action/4` builds the query or changeset included.
-  It gets `nil` for an exception that escapes the request's handling to
-  `AshRpc.run_action/4` or `AshRpc.validate_action/4`, and for
-  `AshRpc.error_response/3`.
+- `c:AshRpc.Profile.error_handler/1` gets the entrypoint's `domain` for
+  errors from running or validating the action, returned or raised. It is for
+  an app's own wording, translation or error codes, which can differ per
+  domain; the defaults already keep internals from the client. It gets `nil`
+  for an exception raised while the request is parsed, for
+  `AshRpc.error_response/3` and for an entrypoint without a domain, so keep a
+  clause for any other domain, as above.
   See `AshRpc.ErrorHandler` for which errors reach a handler: of the ones
   ash_rpc finds while parsing a request, only the errors inside a `filter`
   or `sort` value do, with the entrypoint's domain.

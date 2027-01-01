@@ -28,13 +28,13 @@ defmodule AshRpc.Profile do
   it isn't defined.
 
   `error_handler/1` receives the entrypoint's domain for errors from running
-  or validating the action, including the errors found inside a `filter` or
-  `sort` value, which surface when the action runs. An exception raised while
-  `validate_action/4` builds the query or changeset is also reported with the
-  entrypoint's domain. It receives `nil` for exceptions that escape the
-  request's handling to `AshRpc.run_action/4` or `AshRpc.validate_action/4`,
-  and for `AshRpc.error_response/3`. The other errors found while parsing the
-  request never reach a handler (see `AshRpc.ErrorHandler`).
+  or validating the action, returned or raised, including the errors found
+  inside a `filter` or `sort` value, which surface when the action runs. It
+  receives `nil` when no domain is known: for an exception raised while the
+  request is parsed, for `AshRpc.error_response/3`, and for an entrypoint
+  without a `domain`. So a profile that matches on domains needs a clause for
+  any other. The other errors found while parsing the request never reach a
+  handler (see `AshRpc.ErrorHandler`).
   """
 
   @doc """

@@ -72,6 +72,8 @@ defmodule AshRpc.Test.MappingSource do
   def argument_names(AshRpc.Test.Intake, :search),
     do: %{include_deleted?: "includeDeleted", filter_by_1?: "filterBy1"}
 
+  def argument_names(AshRpc.Test.Catalog, :raise_invalid_argument), do: %{shelf_code: "shelf"}
+
   def argument_names(AshRpc.Test.QuoteBlock, _action),
     do: raise("argument_names/2 called for QuoteBlock")
 

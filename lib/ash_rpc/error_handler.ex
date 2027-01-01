@@ -51,8 +51,8 @@ defmodule AshRpc.ErrorHandler do
   The context passed to `handle_error/2` is the request's Ash context map
   (`%AshRpc.Context{}.context`: the `Ash.PlugHelpers` context on a conn, or
   the `ash_context` socket assign); the errors found inside a `filter` or
-  `sort` value get it too. Exceptions that escape to `AshRpc.run_action/4` or
-  `AshRpc.validate_action/4`, and `AshRpc.error_response/3`, get `%{}`.
+  `sort` value and the exceptions an action raises get it too. An exception
+  raised while the request is parsed, and `AshRpc.error_response/3`, get `%{}`.
 
   The domain is not part of the context: the profile picks a handler per
   domain through `error_handler/1`.
