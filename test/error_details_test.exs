@@ -5,17 +5,17 @@
 defmodule AshRpc.ErrorDetailsTest do
   @moduledoc false
   # The profile's `show_error_details?/0`: with `false`, Exception.message/1
-  # fallbacks become fixed templates and `details.suggestion` /
-  # `details.expected` are removed from every error, before the handlers.
+  # fallbacks become fixed templates and `details.suggestion`,
+  # `details.expected` and `details.hint` are removed from every error, before
+  # the handlers.
   use ExUnit.Case, async: true
 
   alias AshRpc.{ErrorBuilder, Errors, Runtime}
   alias AshRpc.Test.ErrorCases
 
+  # The default is `false`.
   defmodule HiddenProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
-    @impl AshRpc.Profile
-    def show_error_details?, do: false
   end
 
   defmodule HiddenSeeingProfile do
@@ -58,7 +58,12 @@ defmodule AshRpc.ErrorDetailsTest do
         vars: %{},
         fields: [],
         path: [],
-        details: %{suggestion: "Try again", expected: "Something else", reason: "busy"}
+        details: %{
+          suggestion: "Try again",
+          expected: "Something else",
+          hint: "Ask support",
+          reason: "busy"
+        }
       }
   end
 
@@ -170,7 +175,7 @@ defmodule AshRpc.ErrorDetailsTest do
   end
 
   describe "details with show_error_details? false" do
-    test "every pipeline reason loses its suggestion and expected" do
+    test "every pipeline reason loses its suggestion, expected and hint" do
       runtime = Runtime.new(HiddenProfile)
       shown_runtime = Runtime.new(AshRpc.Test.Profile)
 
@@ -181,9 +186,10 @@ defmodule AshRpc.ErrorDetailsTest do
           details = Map.get(hidden, :details, %{})
           refute Map.has_key?(details, :suggestion), "#{label} kept details.suggestion"
           refute Map.has_key?(details, :expected), "#{label} kept details.expected"
+          refute Map.has_key?(details, :hint), "#{label} kept details.hint"
 
           shown_details = Map.get(shown, :details, %{})
-          assert details == Map.drop(shown_details, [:suggestion, :expected]), label
+          assert details == Map.drop(shown_details, [:suggestion, :expected, :hint]), label
 
           # An exception's message may become a fixed one; error ids are random.
           if not is_exception(reason) and not is_list(reason) and shown.type != "internal_error",
@@ -195,9 +201,20 @@ defmodule AshRpc.ErrorDetailsTest do
       assert Enum.count(stripped, & &1) > 10
     end
 
-    test "action_not_found keeps the stale client hint" do
-      details = build(Runtime.new(HiddenProfile), {:action_not_found, "x"}).details
-      assert details == %{hint: AshRpc.Profile.default_stale_client_hint()}
+    test "the Ash errors a stale client causes lose the hint" do
+      for error <- [
+            Ash.Error.Invalid.NoSuchInput.exception(input: "titel", inputs: []),
+            Ash.Error.Query.NoSuchField.exception(resource: AshRpc.Test.Post, field: "titel"),
+            Ash.Error.Query.NoSuchFilterPredicate.exception(key: "nope", resource: "x")
+          ] do
+        refute Map.has_key?(Map.get(hidden(error), :details, %{}), :hint)
+        assert shown(error).details.hint == AshRpc.Profile.default_stale_client_hint()
+      end
+    end
+
+    test "a runtime without a profile hides details" do
+      runtime = Runtime.from_manifest(AshRpc.Test.ManifestBuilder.manifest())
+      assert build(runtime, {:action_not_found, "x"}).details == %{}
     end
 
     test "an app's own impl loses them too, and keeps its other details" do

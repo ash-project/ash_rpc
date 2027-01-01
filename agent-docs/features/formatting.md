@@ -311,9 +311,10 @@ asserted end to end by `test/union_input_test.exs`:
 | No member key (`%{"other" => 1}`, `%{}`, or a member's tag without its member key) | `Union input map does not contain any valid member key` | `vars.expectedMembers` `"number, label"`, `details.expectedMembers` `["number", "label"]` ("a map without a member key lists the expected members") |
 | Several member keys (`%{"number" => 1, "label" => "x"}`) | `Union input map contains multiple member keys: %{foundKeys}` | `vars.foundKeys` and `vars.expectedMembers` `"number, label"` ("a map with several member keys is rejected") |
 
-`message` keeps its `%{…}` placeholder; clients fill it from `vars`. The first
-two errors carry the stale-client `details.hint` (a stale client can send them);
-the multiple-keys error is classed as a malformed request and carries no hint
+`details.suggestion` and `details.hint` are only sent when the profile's
+`show_error_details?/0` is true. `message` keeps its `%{…}` placeholder;
+clients fill it from `vars`. The first two errors carry the stale-client
+`details.hint` (a stale client can send them); the multiple-keys error is classed as a malformed request and carries no hint
 (`test/error_builder_golden_test.exs` "wire output for invalid_union_input_multiple_member_keys is unchanged").
 See [errors.md](errors.md).
 

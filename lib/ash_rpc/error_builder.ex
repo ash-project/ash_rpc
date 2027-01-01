@@ -27,21 +27,21 @@ defmodule AshRpc.ErrorBuilder do
   So do exceptions and Ash errors. See `AshRpc.ErrorHandler`.
 
   The profile's settings apply to them all, without a handler:
-  `c:AshRpc.Profile.show_error_details?/0` `false` removes
-  `details.suggestion` and `details.expected` (the `action_not_found`
-  suggestion included), and `c:AshRpc.Profile.stale_client_hint/0` `nil`
-  removes `details.hint`. Other `details` keys are data about the request,
-  such as `reason` or `allowedFields`, and stay.
+  `details.suggestion`, `details.expected` and `details.hint` are only sent
+  when `c:AshRpc.Profile.show_error_details?/0` is `true`, and
+  `c:AshRpc.Profile.stale_client_hint/0` `nil` removes `details.hint` then
+  too. Other `details` keys are data about the request, such as `reason` or
+  `allowedFields`, and stay.
 
   ## Error types
 
   Each pipeline reason becomes an error map whose `type` is one of the
   following. Types marked *(hint)* can be caused by a client built against an
   older manifest, and carry the profile's
-  `c:AshRpc.Profile.stale_client_hint/0` in `details.hint` (left out when it
-  returns `nil`). The others are request shapes a conforming client never
-  sends, or, for `invalid_union_return` and `internal_error`, server-side
-  failures.
+  `c:AshRpc.Profile.stale_client_hint/0` in `details.hint` when the profile
+  shows details (see above). The others are request shapes a conforming
+  client never sends, or, for `invalid_union_return` and `internal_error`,
+  server-side failures.
 
   Every map has `type`, `message`, `short_message`, `vars`, `path` and
   `fields`, and all but `invalid_calculation_argument` and `internal_error`

@@ -25,7 +25,7 @@ defmodule AshRpc.ProfileTest do
     assert Defaults.action_not_found_suggestion() ==
              AshRpc.Profile.default_action_not_found_suggestion()
 
-    assert Defaults.show_error_details?() == true
+    assert Defaults.show_error_details?() == false
   end
 
   defmodule BehaviourOnly do
@@ -41,18 +41,19 @@ defmodule AshRpc.ProfileTest do
     @impl true
     def rescue_exceptions?, do: true
     @impl true
-    def stale_client_hint, do: nil
+    def stale_client_hint, do: "Update the client."
     @impl true
     def action_not_found_suggestion, do: "Check the name."
   end
 
-  test "a profile that doesn't define show_error_details?/0 shows details" do
+  test "a profile that doesn't define show_error_details?/0 hides details" do
     response = AshRpc.error_response(BehaviourOnly, {:action_not_found, "x"})
-    assert [%{"details" => %{"suggestion" => "Check the name."}}] = response["errors"]
+    assert [%{"type" => "action_not_found", "details" => details}] = response["errors"]
+    assert details == %{}
 
     error = Ash.Error.Query.NotFound.exception(resource: AshRpc.Test.Post)
 
-    assert [%{message: "record not found"}] =
+    assert [%{message: "Not found"}] =
              AshRpc.Errors.to_errors(AshRpc.Runtime.new(BehaviourOnly), error)
   end
 

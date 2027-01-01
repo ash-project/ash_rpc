@@ -146,8 +146,9 @@ defmodule MyExt.RpcProfile do
   def error_handler(MyApp.Accounts), do: MyApp.Accounts.RpcErrorHandler
   def error_handler(_domain), do: AshRpc.DefaultErrorHandler
 
+  # Only sent when show_error_details?/0 is true.
   @impl true
-  def stale_client_hint, do: "Reload the page to get the latest client."
+  def stale_client_hint, do: "Generate the client again from the current manifest."
 end
 ```
 
@@ -166,53 +167,55 @@ end
   in development only.
 - `c:AshRpc.Profile.rescue_exceptions?/0` (default `true`) turns an
   exception raised while handling a request into a failure response.
-  `AshRpc.Plug` sends that response and then reraises the exception, so the
-  app's error reporting still sees it; the channel and the direct calls log
-  it and return the response. When `false`, the exception propagates from
-  every transport instead.
+  `AshRpc.Plug` sends that response with the exception's status
+  (`Plug.Exception.status/1`, 500 for most) and then reraises the exception,
+  so the app's error reporting still sees it; the channel and the direct calls
+  log it, with `crash_reason` metadata, and return the response. When `false`,
+  the exception propagates from every transport instead.
 - `c:AshRpc.Profile.stale_client_hint/0` and
   `c:AshRpc.Profile.action_not_found_suggestion/0` are texts added to request
-  errors. The default hint assumes a client generated from the manifest;
-  override it for hand-written clients, or return `nil` to leave it out.
-- `c:AshRpc.Profile.show_error_details?/0` (default `true`) decides whether
+  errors when details are shown. The default hint assumes a client generated
+  from the manifest; override it for hand-written clients, or return `nil` to
+  leave it out.
+- `c:AshRpc.Profile.show_error_details?/0` (default `false`) decides whether
   errors may carry developer text: `details.suggestion`, `details.expected`,
-  and Ash's own messages, which can name internal fields or echo the value
-  sent. When `false`, those details are removed from every error and the
-  built-in errors that would send Ash's message send a fixed one, such as
-  `"%{field} is invalid"` or `"Not found"`. A message already set on an
-  error is sent as it is: usually the app's, such as a validation's, though
-  Ash sets a few itself for a misconfigured resource (a change that can't
-  run atomically, say).
+  `details.hint`, and Ash's own messages, which can name internal fields or
+  echo the value sent. When `false`, those details are removed from every
+  error and the built-in errors that would send Ash's message send a fixed
+  one, such as `"%{field} is invalid"` or `"Not found"`. A message already set
+  on an error is sent as it is: usually the app's, such as a validation's,
+  though Ash sets a few itself for a misconfigured resource (a change that
+  can't run atomically, say).
 
-### Production errors
+### Errors in development
 
-An app that must not show clients implementation details
-([CWE-209](https://cwe.mitre.org/data/definitions/209.html)) can set every
-error setting to its strictest:
+The defaults show clients no implementation details
+([CWE-209](https://cwe.mitre.org/data/definitions/209.html)). An app can show
+more while developing, behind one switch of its own:
 
 ```elixir
-defmodule MyExt.RpcProfile do
+defmodule MyApp.RpcProfile do
   use AshRpc.Profile, manifest: MyExt.Manifest
 
   @impl true
-  def show_error_details?, do: false
+  def show_error_details?, do: debug_errors?()
 
   @impl true
-  def stale_client_hint, do: nil
+  def show_policy_breakdowns?, do: debug_errors?()
 
   @impl true
-  def action_not_found_suggestion, do: nil
+  def show_raised_errors?(_domain), do: debug_errors?()
+
+  # config/dev.exs: config :my_app, rpc_debug_errors?: true
+  defp debug_errors?, do: Application.get_env(:my_app, :rpc_debug_errors?, false)
 end
 ```
 
-`c:AshRpc.Profile.show_raised_errors?/1` and
-`c:AshRpc.Profile.show_policy_breakdowns?/0` keep their `false` defaults:
-`true` would still send an exception's own message or the policy
-breakdown. With these settings a client gets each error's `type`, a fixed
-message or the one set on the error (a validation's message, say), `vars`,
-`fields`, `path`, and the `details` keys that are data, such as
-`reason` or `allowedFields`. An `internal_error` keeps its `errorId` for
-support. The error handlers see the reduced errors and may add details back.
+With the defaults a client gets each error's `type`, a fixed message or the
+one set on the error (a validation's message, say), `vars`, `fields`, `path`,
+and the `details` keys that are data, such as `reason` or `allowedFields`. An
+`internal_error` keeps its `errorId` for support. The error handlers see the
+reduced errors and may add details back.
 
 An extension can define one profile and let apps override it, or ask each
 app to define its own.
@@ -222,12 +225,13 @@ app to define its own.
 - **Plug.** `AshRpc.Plug.run/2` and `AshRpc.Plug.validate/2` take the
   request from `conn.params`, so a JSON parser must have run. The actor,
   tenant and Ash context come from `Ash.PlugHelpers` (`set_actor/2`,
-  `set_tenant/2`, `set_context/2`). They always respond 200 with JSON. They
-  raise instead for untyped data that Jason can't encode, and for an
-  undecorated manifest. An exception raised while handling the request is
-  answered with its failure response and then reraised, so
-  `Plug.ErrorHandler`, Phoenix and error trackers see it without sending a
-  second response (see `c:AshRpc.Profile.rescue_exceptions?/0`).
+  `set_tenant/2`, `set_context/2`). They respond 200 with JSON, for
+  failures too. They raise instead for untyped data that Jason can't encode,
+  and for an undecorated manifest. An exception raised while handling the
+  request is answered with its status (`Plug.Exception.status/1`, 500 for
+  most) and its failure response, and then reraised, so `Plug.ErrorHandler`,
+  Phoenix and error trackers see it without sending a second response (see
+  `c:AshRpc.Profile.rescue_exceptions?/0`).
 - **Phoenix channels.** `use AshRpc.Channel, profile: MyExt.RpcProfile`
   handles the `"run"` and `"validate"` events and replies `{:ok, response}`.
   The actor, tenant and context come from the `:ash_actor`, `:ash_tenant`

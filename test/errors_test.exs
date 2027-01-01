@@ -106,11 +106,15 @@ defmodule AshRpc.ErrorsTest do
   defmodule CustomHintProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
     @impl AshRpc.Profile
+    def show_error_details?, do: true
+    @impl AshRpc.Profile
     def stale_client_hint, do: "Regenerate the client."
   end
 
   defmodule CustomSuggestionProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def show_error_details?, do: true
     @impl AshRpc.Profile
     def action_not_found_suggestion, do: "Check the rpc block."
   end
@@ -118,11 +122,15 @@ defmodule AshRpc.ErrorsTest do
   defmodule NoSuggestionProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
     @impl AshRpc.Profile
+    def show_error_details?, do: true
+    @impl AshRpc.Profile
     def action_not_found_suggestion, do: nil
   end
 
   defmodule NoHintProfile do
     use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+    @impl AshRpc.Profile
+    def show_error_details?, do: true
     @impl AshRpc.Profile
     def stale_client_hint, do: nil
   end
@@ -195,7 +203,7 @@ defmodule AshRpc.ErrorsTest do
 
     test "a profile handler that drops or rewrites every error leaves them unchanged" do
       for profile <- [DroppingProfile, RedactingProfile], params <- @pipeline_requests do
-        expected = AshRpc.run_action(AshRpc.Test.Profile, %AshRpc.Context{}, params)
+        expected = AshRpc.run_action(NoHandlerProfile, %AshRpc.Context{}, params)
         assert %{"success" => false, "errors" => [%{"type" => type}]} = expected
         assert type in ["action_not_found", "unknown_field"]
 

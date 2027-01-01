@@ -5,4 +5,8 @@
 defmodule AshRpc.Test.Profile do
   @moduledoc false
   use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+
+  # The suite checks the full errors; `error_details_test.exs` covers the default.
+  @impl AshRpc.Profile
+  def show_error_details?, do: true
 end

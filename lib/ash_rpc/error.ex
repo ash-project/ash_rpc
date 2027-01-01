@@ -30,8 +30,8 @@ defprotocol AshRpc.Error do
   - `:fields` - The affected field names (for field-level errors)
   - `:path` - Where the error is in the request
   - `:details` - (optional) A map with extra details, e.g. `:suggestion`
-  - `:without_details` - (optional) Keys that replace the map's own when the
-    profile's `c:AshRpc.Profile.show_error_details?/0` is `false`, such as a
+  - `:without_details` - (optional) Keys that replace the map's own unless the
+    profile's `c:AshRpc.Profile.show_error_details?/0` is `true`, such as a
     fixed `:message` for one built from the exception's own message. It is
     removed before the handlers, and `nil` replaces nothing.
 
@@ -82,20 +82,20 @@ defprotocol AshRpc.Error do
   No built-in impl puts a module name into a message it builds:
   `Ash.Error.Invalid.TenantRequired` sends `"Tenant required"` and
   `Ash.Error.Forbidden.ForbiddenField` `"Forbidden field %{field}"`, because
-  Ash's own messages for them name the resource. Ash's "… changesets require
-  a tenant to be specified" (an `Ash.Error.Changes.InvalidChanges` from a
-  create, update or destroy without a tenant) is sent as `tenant_required`
-  too. Any other `message` already set on the error is sent as it is.
+  Ash's own messages for them name the resource. A `message` already set on
+  the error is sent as it is.
 
-  The profile's `c:AshRpc.Profile.show_error_details?/0` `false` replaces
-  the messages built-in impls take from Ash (`Exception.message/1`) with
-  fixed ones, and removes `details.suggestion` and `details.expected` from
+  Unless the profile's `c:AshRpc.Profile.show_error_details?/0` is `true`
+  (it defaults to `false`), the messages built-in impls take from Ash
+  (`Exception.message/1`) are replaced with fixed ones, and
+  `details.suggestion`, `details.expected` and `details.hint` are removed from
   every error, an app impl's included.
 
   A policy error's `message` is `"forbidden"`, or Ash's policy breakdown when
   the profile's `c:AshRpc.Profile.show_policy_breakdowns?/0` is true.
   `unknown_input`, `unknown_field` and `unknown_filter_operator` also carry the
-  profile's `c:AshRpc.Profile.stale_client_hint/0` in `details.hint`.
+  profile's `c:AshRpc.Profile.stale_client_hint/0` in `details.hint` when it
+  shows details.
 
   With the optional `ash_authentication` dependency, ash_rpc also implements
   the protocol for `AshAuthentication.Errors.AuthenticationFailed`
@@ -131,24 +131,7 @@ defprotocol AshRpc.Error do
 end
 
 defimpl AshRpc.Error, for: Ash.Error.Changes.InvalidChanges do
-  # Before ash-project/ash 0d52dcf (after v3.42.0), a create, update or
-  # destroy without a tenant gets this string error, naming the resource
-  # module; it is sent as `TenantRequired`, the error reads and bulk actions
-  # get. Remove this once ash_rpc requires an Ash release with that fix.
-  @tenant_required ~r/\A[A-Z][\w.]* changesets require a tenant to be specified\z/
-
-  def to_error(%{message: message} = error) when is_binary(message) do
-    if Regex.match?(@tenant_required, message) do
-      %Ash.Error.Invalid.TenantRequired{vars: error.vars, path: error.path}
-      |> AshRpc.Error.to_error()
-    else
-      invalid_changes(error)
-    end
-  end
-
-  def to_error(error), do: invalid_changes(error)
-
-  defp invalid_changes(error) do
+  def to_error(error) do
     vars = Map.new(error.vars || [])
     fields = List.wrap(error.fields)
 
