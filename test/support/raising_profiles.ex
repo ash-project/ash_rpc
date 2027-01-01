@@ -41,6 +41,23 @@ defmodule AshRpc.Test.NonRescuingProfile do
   def rescue_exceptions?, do: false
 end
 
+defmodule AshRpc.Test.ConflictError do
+  @moduledoc false
+  defexception message: "conflict", plug_status: 409
+end
+
+defmodule AshRpc.Test.ConflictingProfile do
+  @moduledoc false
+  use AshRpc.Profile, manifest: AshRpc.Test.ManifestBuilder
+
+  # Raises while an action's errors are handled. An exception raised inside an
+  # action reaches ash_rpc wrapped in an Ash error class instead, and its
+  # status is then the class's.
+  @impl AshRpc.Profile
+  def error_handler(nil), do: nil
+  def error_handler(_domain), do: raise(AshRpc.Test.ConflictError)
+end
+
 defmodule AshRpc.Test.ChannelRaisingProfile do
   @moduledoc false
   use AshRpc.Profile
