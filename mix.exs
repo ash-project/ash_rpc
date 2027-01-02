@@ -153,7 +153,7 @@ defmodule AshRpc.MixProject do
       # ash_authentication 4.x pins assent below 0.3, which has a security advisory
       # fixed in 0.3.2. The override is dev/test only (consumers resolve their own);
       # drop it once ash_authentication 5.0 allows assent 0.3.
-      {:assent, "~> 0.3.2", only: [:dev, :test], override: true},
+      {:assent, "~> 0.4.0", only: [:dev, :test], override: true},
       {:credo, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:dialyxir, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.37", only: [:dev, :test], runtime: false},
