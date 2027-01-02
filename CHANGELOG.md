@@ -5,6 +5,51 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.6.0](https://github.com/ash-project/ash_rpc/compare/v0.5.0...v0.6.0) (2027-01-02)
+
+**Security:** up to 0.5.0, a relationship selected with query options (`filter`,
+`sort`, `page`, `limit`, `offset`) was read without the request's actor. In a
+domain with `authorize :when_requested` it wasn't authorized at all, so a client
+could get past the related resource's policies by adding an option. In other
+domains its policies ran without an actor. Upgrade if you serve relationships to
+resources with policies.
+
+Such a relationship is now read as one selected with a plain field list:
+
+- Ash prepares its query, with the request's actor, tenant, shared context and
+  domain, and the relationship's own read action and arguments. Before,
+  `read_action_arguments` weren't passed, a `through` path could be read with
+  the wrong action, and a resource without a domain failed.
+- If a preparation of its read action sets a limit or an offset, that now
+  replaces the client's `limit` or `offset`. The client's `sort` now goes before
+  one a preparation sets.
+- `page` is now `pagination_not_supported` on manual, `no_attributes?` and
+  `through` path relationships. Ash ignores it there, so a client got the whole
+  list. `AshRpc.Manifest.Custom.relationship_pagination/1` returns `:none` for
+  them, so regenerate a client built from it.
+- An error a preparation of its read action adds now comes after a create,
+  update or destroy has run, as with a plain field list. Filter and sort errors
+  still refuse the request first.
+
+`AshRpc.validate_action/4` now handles an exception raised while building the
+action, by a change for example, as `run_action/4` does. It is logged,
+`AshRpc.Plug` answers with the exception's status (500 for most) instead of 200
+and reraises it, and it propagates when `rescue_exceptions?/0` is `false`.
+
+### Breaking Changes:
+
+* validation: handle an exception from building an action as run_action does by [@Torkan](https://github.com/Torkan)
+
+* relationships: refuse `page` on a relationship Ash never pages by [@Torkan](https://github.com/Torkan)
+
+* relationships: read a relationship with query options as a plain selection by [@Torkan](https://github.com/Torkan)
+
+
+
+### Bug Fixes:
+
+* manifest: decorate a `through` relationship with the read action its path ends in by [@Torkan](https://github.com/Torkan)
+
 ## [v0.5.0](https://github.com/ash-project/ash_rpc/compare/v0.4.0...v0.5.0) (2027-01-02)
 
 `show_raised_errors?` is now set for the whole profile, and only affects errors
