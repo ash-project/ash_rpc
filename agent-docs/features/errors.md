@@ -314,12 +314,13 @@ errors, `domain` is `entrypoint.domain`, `resource` and `action` come from the
 request and `context` is the request's Ash context. That includes the errors
 found inside a `filter` or `sort` value: `parse_request` keeps them in
 `query_errors`, and they reach `to_errors/6` from stage 2, scoped to the
-request. So do exceptions raised once the request is parsed: `run_action`
-rescues stages 2-4, and `AshRpc.Validation` its own, with the request's scope.
+request. So do exceptions raised once the request is parsed: `AshRpc`
+rescues `run_action`'s stages 2-4 and `validate_action`'s `AshRpc.Validation`
+with the request's scope.
 Exceptions raised while parsing, or passed to `error_response/3`, get `nil`
 for all of them (and `%{}` context), so the profile sees `error_handler(nil)`.
 So does an exception from handling an error under that scope (a profile's
-`error_handler/1` that raises for the domain), which `run_action`'s outer
+`error_handler/1` that raises for the domain), which the outer
 rescue answers (`test/run_action_test.exs` "exceptions raised while handling a
 request"). No other `parse_request` failure reaches `to_errors/6`: its reasons
 are built by `ErrorBuilder` and skip the handlers.

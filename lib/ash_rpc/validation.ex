@@ -25,7 +25,7 @@ defmodule AshRpc.Validation do
 
   # Validates a request parsed with `validation_mode?: true`. Returns the
   # atom-keyed, unformatted result; `AshRpc.validate_action/4` formats it.
-  # Exceptions are rescued into errors.
+  # Exceptions propagate to `AshRpc`, which handles them as `run_action`'s.
   @spec validate(Request.t()) :: %{success: true} | %{success: false, errors: [map()]}
   def validate(%Request{} = request) do
     opts = [
@@ -41,8 +41,6 @@ defmodule AshRpc.Validation do
       {:error, {:pipeline, reason}} -> pipeline_failure(request, reason)
       {:error, error} -> failure(request, error)
     end
-  rescue
-    e -> failure(request, e)
   end
 
   defp build(%Request{action: %{type: :read}} = r, opts),

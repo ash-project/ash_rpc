@@ -107,26 +107,13 @@ defmodule AshRpc do
   def handle_run(profile, source, params, opts) do
     runtime = Runtime.new(profile, opts)
 
-    rescuing(runtime, nil, fn ->
-      case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
-        {:ok, request} -> run_request(runtime, request)
-        {:error, reason} -> {:ok, parse_error_response(runtime, reason, params, opts)}
-      end
-    end)
-  end
-
-  # An exception from the action is handled with the request's scope, as an
-  # error it returns. If handling it raises too (a profile's `error_handler/1`
-  # raising for the domain), the caller's rescue answers, without a scope.
-  defp run_request(runtime, request) do
-    scope = Pipeline.error_scope(request)
-
-    rescuing(runtime, scope, fn ->
+    handle_request(runtime, source, params, opts, fn request ->
       with {:ok, ash_result} <- Pipeline.execute_ash_action(request),
            {:ok, processed} <- Pipeline.process_result(ash_result, request) do
-        {:ok, Pipeline.format_output(%{success: true, data: processed}, request)}
+        Pipeline.format_output(%{success: true, data: processed}, request)
       else
-        {:error, reason} -> {:ok, Pipeline.error_response(runtime, reason, scope)}
+        {:error, reason} ->
+          Pipeline.error_response(runtime, reason, Pipeline.error_scope(request))
       end
     end)
   end
@@ -143,7 +130,9 @@ defmodule AshRpc do
   entrypoint's `read_action`), so a record that read hides is `not_found`.
 
   Returns `%{"success" => true}`, with no `data`, or
-  `%{"success" => false, "errors" => errors}`.
+  `%{"success" => false, "errors" => errors}`. An exception raised while
+  handling the request, by one of the action's changes for example, is
+  handled as in `run_action/4`.
 
   It can succeed where `run_action/4` fails:
 
@@ -177,14 +166,8 @@ defmodule AshRpc do
     runtime = Runtime.new(profile, opts)
     opts = Keyword.put(opts, :validation_mode?, true)
 
-    rescuing(runtime, nil, fn ->
-      case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
-        {:ok, request} ->
-          {:ok, request |> Validation.validate() |> Pipeline.format_output(request)}
-
-        {:error, reason} ->
-          {:ok, parse_error_response(runtime, reason, params, opts)}
-      end
+    handle_request(runtime, source, params, opts, fn request ->
+      request |> Validation.validate() |> Pipeline.format_output(request)
     end)
   end
 
@@ -223,12 +206,7 @@ defmodule AshRpc do
     runtime = Runtime.new(profile, opts)
 
     runtime
-    |> rescuing(nil, fn ->
-      case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
-        {:ok, request} -> {:ok, Pipeline.format_output(%{success: true}, request)}
-        {:error, reason} -> {:ok, parse_error_response(runtime, reason, params, opts)}
-      end
-    end)
+    |> handle_request(source, params, opts, &Pipeline.format_output(%{success: true}, &1))
     |> logged()
   end
 
@@ -270,6 +248,23 @@ defmodule AshRpc do
   @spec failure_response(module(), [map()], opts()) :: map()
   def failure_response(profile, errors, opts \\ []) when is_list(errors),
     do: Pipeline.format_response(Runtime.new(profile, opts), %{success: false, errors: errors})
+
+  # Parses the request and builds its response with `fun`. An exception from
+  # `fun` (the action, or building it) is handled with the request's scope, as
+  # an error the action returns. If handling it raises too (a profile's
+  # `error_handler/1` raising for the domain), the outer rescue answers, without
+  # a scope, as it does for an exception from parsing.
+  defp handle_request(runtime, source, params, opts, fun) do
+    rescuing(runtime, nil, fn ->
+      case Pipeline.parse_request(runtime, Context.from_source(source), params, opts) do
+        {:ok, request} ->
+          rescuing(runtime, Pipeline.error_scope(request), fn -> {:ok, fun.(request)} end)
+
+        {:error, reason} ->
+          {:ok, parse_error_response(runtime, reason, params, opts)}
+      end
+    end)
+  end
 
   defp parse_error_response(runtime, reason, params, opts),
     do:

@@ -282,6 +282,9 @@ changeset or action input without executing it and sends its errors through
   and identity errors, are reported by both.
 - `fields` is optional, so a read or typed generic action that `run_action`
   rejects for a missing or empty `fields` validates.
+- An exception raised while building (by a change or preparation) isn't
+  rescued here: `AshRpc` handles it as one from `run_action`
+  (`test/run_action_test.exs` "from building an action, …").
 - These limitations are documented on `AshRpc.validate_action/4`
   (`AshRpc.Validation`, `AshRpc.Pipeline` and `AshRpc.Request` are
   `@moduledoc false`; their explanations are `#` comments).

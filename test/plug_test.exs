@@ -108,6 +108,20 @@ defmodule AshRpc.PlugTest do
     end
 
     @tag :capture_log
+    test "is a 500 when building the action raised it" do
+      for fun <- [&AshRpc.Plug.run/2, &AshRpc.Plug.validate/2] do
+        assert_raise RuntimeError, "catalog rules unreadable at shelf 3", fn ->
+          fun.(post(%{"action" => "catalog_raise_while_building"}), AshRpc.Test.Profile)
+        end
+
+        assert_received {_ref, {500, _headers, body}}
+
+        assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
+                 Jason.decode!(body)
+      end
+    end
+
+    @tag :capture_log
     test "is answered with the status it declares" do
       assert_raise AshRpc.Test.ConflictError, "conflict", fn ->
         AshRpc.Plug.run(

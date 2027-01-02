@@ -152,6 +152,7 @@ defmodule AshRpc.Test.ManifestBuilder do
     {"catalog_post_ids", AshRpc.Test.Catalog, :post_ids},
     {"catalog_find_post_via_reactor", AshRpc.Test.Catalog, :find_post_via_reactor},
     {"catalog_raise_unexpected", AshRpc.Test.Catalog, :raise_unexpected},
+    {"catalog_raise_while_building", AshRpc.Test.Catalog, :raise_while_building},
     {"catalog_raise_invalid_argument", AshRpc.Test.Catalog, :raise_invalid_argument},
     {"catalog_return_error", AshRpc.Test.Catalog, :return_error},
     {"catalog_task_stats", AshRpc.Test.Catalog, :task_stats},

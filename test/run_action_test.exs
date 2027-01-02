@@ -191,6 +191,51 @@ defmodule AshRpc.RunActionTest do
       end
     end
 
+    test "from building an action, both functions log them with a stacktrace" do
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
+        {response, log} =
+          with_log(fn ->
+            fun.(@profile, ctx(), %{"action" => "catalog_raise_while_building"}, [])
+          end)
+
+        assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} = response
+
+        assert log =~
+                 ~r/\*\* \(RuntimeError\) catalog rules unreadable at shelf 3\n +\(.*lib\/ash_rpc\.ex/s
+      end
+    end
+
+    @tag capture_log: true
+    test "from building an action, they reach the handlers as a returned error does" do
+      context = %{rpc_error_listener: self()}
+
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
+        assert %{"success" => false, "errors" => [%{"type" => "internal_error"}]} =
+                 fun.(
+                   ReportingProfile,
+                   %AshRpc.Context{context: context},
+                   %{"action" => "catalog_raise_while_building"},
+                   []
+                 )
+
+        assert_received {:resource_handler, "internal_error"}
+        assert_received {:profile_handler, AshRpc.Test.Domain, "internal_error", ^context}
+      end
+    end
+
+    test "from building an action, they propagate under rescue_exceptions? false" do
+      for fun <- [&AshRpc.run_action/4, &AshRpc.validate_action/4] do
+        assert_raise RuntimeError, "catalog rules unreadable at shelf 3", fn ->
+          fun.(
+            AshRpc.Test.NonRescuingProfile,
+            ctx(),
+            %{"action" => "catalog_raise_while_building"},
+            []
+          )
+        end
+      end
+    end
+
     @tag capture_log: true
     test "from an action, an Ash error names its fields for the client" do
       assert %{"success" => false, "errors" => [error]} =

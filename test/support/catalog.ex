@@ -45,6 +45,12 @@ defmodule AshRpc.Test.Catalog do
       run fn _input, _context -> raise "catalog index corrupted at shard 7" end
     end
 
+    # Raises while its input is built, so for `validate_action` too.
+    action :raise_while_building, :string do
+      prepare fn _input, _context -> raise "catalog rules unreadable at shelf 3" end
+      run fn _input, _context -> {:ok, "unreachable"} end
+    end
+
     # Raises an Ash error that names an argument with a client name of its own.
     action :raise_invalid_argument, :string do
       argument :shelf_code, :string
