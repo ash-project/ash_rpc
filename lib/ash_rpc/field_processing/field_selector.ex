@@ -601,9 +601,14 @@ defmodule AshRpc.FieldProcessing.FieldSelector do
     {parsed_filter, filter_errors} = FilterInput.parse(ctx.runtime, dest, Map.get(opts, :filter))
     {parsed_sort, sort_errors} = FilterInput.parse_sort(ctx.runtime, dest, Map.get(opts, :sort))
 
+    # No `Ash.Query.for_read` here: Ash calls it when it loads the relationship,
+    # with the read action, its arguments, and the parent query's actor, tenant,
+    # context and domain. It skips a query that has already been through it, so
+    # calling it here without any of those would read without them, and
+    # without the actor possibly unauthorized.
     query =
       dest
-      |> Ash.Query.for_read(Custom.relationship_read_action(rel))
+      |> Ash.Query.new()
       |> then(fn q ->
         if parsed_filter, do: Ash.Query.filter_input(q, parsed_filter), else: q
       end)

@@ -210,10 +210,19 @@ non-map nested `page` has reason `"not_a_map"` (`test/nested_query_opts_test.exs
 keys are `limit`, `offset`, `count` for offset pagination and `limit`, `after`,
 `before`, `count` for keyset pagination.
 
-The load becomes `{rel, %Ash.Query{}}` built with
-`Ash.Query.for_read(Custom.relationship_read_action(rel))` plus
+The load becomes `{rel, %Ash.Query{}}` built with `Ash.Query.new/1` plus
 `filter_input`, `sort_input`, `page`, `limit`, `offset` and the nested
 select/load. The extraction template is the same as for a plain nested list.
+The query is deliberately left unprepared (no `for_read`): Ash prepares it when it
+loads the relationship, as it does for a plain nested list, with the
+relationship's read action and arguments and the parent query's actor, tenant,
+shared context and domain. It skips a query that is already prepared, so
+preparing it here means supplying all of that by hand, and a missing actor can
+leave the read unauthorized. The cost is the order: the read action's
+preparations run after the client's options, so the client's `sort` goes before
+one a preparation adds, but a `limit` or `offset` a preparation sets replaces
+the client's bare one (`test/nested_query_scope_test.exs`). At the top level,
+where the client's options come last, a preparation's sort goes first.
 
 Behaviour, all asserted in `test/nested_query_opts_test.exs`:
 

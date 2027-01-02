@@ -1166,7 +1166,8 @@ defmodule AshRpc.NestedQueryOptsTest do
                ])
 
       assert query.resource == Comment
-      assert query.action.name == :read
+      # Unprepared: Ash prepares it with the request's actor and tenant.
+      assert query.action == nil
       assert Enum.sort(query.page) == [count: true, limit: 3]
       assert query.filter == Ash.Filter.parse_input!(Comment, %{rating: %{greater_than: 2}})
       assert query.sort == [rating: :desc]

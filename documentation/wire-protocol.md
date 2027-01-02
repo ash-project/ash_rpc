@@ -93,9 +93,11 @@ selection:
   ```
 
   The keys are `fields`, `filter`, `sort`, `page`, `limit` and `offset`.
-  `page` returns the page shape below in place of the list. A filter or sort
-  error here fails the request before a create, update, destroy or generic
-  action runs.
+  `page` returns the page shape below in place of the list.
+  If a preparation of the relationship's read action sets a sort, a limit or an
+  offset, `sort` goes before that sort, but that limit or offset replaces
+  `limit` or `offset`. A filter or sort error here fails the request before a
+  create, update, destroy or generic action runs.
 
 An entrypoint can restrict which relationships, calculations and aggregates
 may be loaded (`load_not_allowed`, `load_denied`); see `AshRpc.Entrypoint`.
