@@ -49,6 +49,16 @@ defmodule AshRpc.NestedQueryScopeTest do
     def exception(_reason, _state), do: Ash.Error.Forbidden.exception([])
   end
 
+  defmodule AllOwned do
+    use Ash.Resource.ManualRelationship
+
+    @impl true
+    def load(records, _opts, %{query: query}) do
+      owned = query |> Ash.Query.unset([:page]) |> Ash.read!()
+      {:ok, Map.new(records, &{&1.id, owned})}
+    end
+  end
+
   defmodule Domain do
     use Ash.Domain, validate_config_inclusion?: false
 
@@ -105,6 +115,18 @@ defmodule AshRpc.NestedQueryScopeTest do
       has_many :through_reports, AshRpc.NestedQueryScopeTest.Owned do
         public? true
         through [:reports, :shelf, :owned_by_bo]
+      end
+
+      has_many :unrelated_owned, AshRpc.NestedQueryScopeTest.Owned do
+        public? true
+        no_attributes? true
+        read_action :latest
+      end
+
+      has_many :manual_owned, AshRpc.NestedQueryScopeTest.Owned do
+        public? true
+        manual AllOwned
+        read_action :latest
       end
 
       has_many :homeless, AshRpc.NestedQueryScopeTest.Homeless, public?: true
@@ -211,6 +233,7 @@ defmodule AshRpc.NestedQueryScopeTest do
       end
 
       read :latest do
+        pagination offset?: true, required?: false
         prepare build(sort: [owner: :desc], limit: 2)
       end
 
@@ -220,6 +243,7 @@ defmodule AshRpc.NestedQueryScopeTest do
 
       read :owned_by do
         argument :owner, :string, allow_nil?: false
+        pagination offset?: true, required?: false
         filter expr(owner == ^arg(:owner))
       end
     end
@@ -395,6 +419,25 @@ defmodule AshRpc.NestedQueryScopeTest do
                run(manifest, "read_shelf", %{"ownedSecond" => selection})
 
       assert Enum.map(owned, & &1["owner"]) == ["bo", "cy", "di"]
+    end
+  end
+
+  # Ash returns these as a plain list of every record, whatever the page.
+  test "page is refused on a relationship Ash doesn't page, whatever its read action allows",
+       %{manifest: manifest, shelf: shelf} do
+    create!(Report, %{shelf_id: shelf.id})
+    for _ <- 1..2, do: create!(Owned, %{owner: "bo", shelf_id: shelf.id})
+    selection = %{"fields" => ["owner"], "page" => %{"limit" => 1}}
+
+    assert %{"success" => true, "data" => [%{"ownedByBo" => %{"results" => [_]}}]} =
+             run(manifest, "read_shelf", %{"ownedByBo" => selection})
+
+    for field <- ["throughReports", "unrelatedOwned", "manualOwned"] do
+      assert %{"success" => true, "data" => [%{^field => [_, _]}]} =
+               run(manifest, "read_shelf", %{field => ["owner"]})
+
+      assert %{"success" => false, "errors" => [%{"type" => "pagination_not_supported"}]} =
+               run(manifest, "read_shelf", %{field => selection})
     end
   end
 

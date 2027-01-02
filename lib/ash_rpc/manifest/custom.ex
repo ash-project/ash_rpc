@@ -136,7 +136,8 @@ defmodule AshRpc.Manifest.Custom do
   @doc group: "Relationships"
   @doc """
   The pagination the read action of a many-cardinality relationship to an
-  exposed resource supports.
+  exposed resource supports. `:none` for a manual, `no_attributes?` or
+  `through` path relationship, which Ash never pages.
   """
   @spec relationship_pagination(Manifest.Relationship.t() | nil) ::
           :none | :offset | :keyset | :mixed

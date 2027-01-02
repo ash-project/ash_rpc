@@ -193,7 +193,7 @@ field list:
 3. the destination is exposed (otherwise `unknown_field`);
 4. every key is an envelope key (`fields`, `page`, `filter`, `sort`, `limit`, `offset`, `args`, by their client names); others are `invalid_query_opts` with the keys as sent in `vars.keys` and `path` at the relationship (e.g. `["comments"]`). A map with no envelope key at all is a plain nested selection, not an envelope;
 5. no `args` key (otherwise `invalid_query_opts`);
-6. `page` only if the relationship's read action paginates (decorated as `Custom.relationship_pagination/1`; otherwise `pagination_not_supported`);
+6. `page` only if the relationship's read action paginates and Ash pages the relationship (not a manual, `no_attributes?` or `through` path one; decorated as `Custom.relationship_pagination/1`; otherwise `pagination_not_supported`);
 7. `filter`: the entrypoint's `enable_filter?`, then the relationship's `filterable?` (otherwise `filter_not_supported` with `details.reason` `disabled` / `unsupported`);
 8. `sort`: `enable_sort?`, then `sortable?` (`sort_not_supported`, same reasons);
 9. `page` is not mixed with bare `limit`/`offset` (otherwise `invalid_query_opts`);

@@ -392,16 +392,22 @@ defmodule AshRpc.Manifest.Decorator do
           action -> action.name
         end
 
-    pagination =
-      case read_action_name && Ash.Resource.Info.action(dest, read_action_name) do
-        %{pagination: %{offset?: true, keyset?: true}} -> :mixed
-        %{pagination: %{offset?: true}} -> :offset
-        %{pagination: %{keyset?: true}} -> :keyset
-        _ -> :none
-      end
+    action = read_action_name && Ash.Resource.Info.action(dest, read_action_name)
+    pagination = if never_paged?(ash_rel), do: :none, else: action_pagination(action)
 
     %{pagination: pagination, read_action: read_action_name}
   end
+
+  defp action_pagination(%{pagination: %{offset?: true, keyset?: true}}), do: :mixed
+  defp action_pagination(%{pagination: %{offset?: true}}), do: :offset
+  defp action_pagination(%{pagination: %{keyset?: true}}), do: :keyset
+  defp action_pagination(_action), do: :none
+
+  # Ash ignores a page on these, whatever their read action allows, and returns
+  # the whole list. It sets `no_attributes?` on every `through` path.
+  defp never_paged?(%{no_attributes?: true}), do: true
+  defp never_paged?(%{manual: manual}) when not is_nil(manual), do: true
+  defp never_paged?(_ash_rel), do: false
 
   # ── types ─────────────────────────────────────────────────────────
 

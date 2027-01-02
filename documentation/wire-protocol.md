@@ -93,7 +93,9 @@ selection:
   ```
 
   The keys are `fields`, `filter`, `sort`, `page`, `limit` and `offset`.
-  `page` returns the page shape below in place of the list.
+  `page` returns the page shape below in place of the list; it is
+  `pagination_not_supported` when the relationship's read action has no
+  pagination, and on manual, `no_attributes?` and `through` path relationships.
   If a preparation of the relationship's read action sets a sort, a limit or an
   offset, `sort` goes before that sort, but that limit or offset replaces
   `limit` or `offset`. A filter or sort error here fails the request before a
