@@ -5,6 +5,38 @@ See [Conventional Commits](Https://conventionalcommits.org) for commit guideline
 
 <!-- changelog -->
 
+## [v0.5.0](https://github.com/ash-project/ash_rpc/compare/v0.4.0...v0.5.0) (2027-01-02)
+
+`show_raised_errors?` is now set for the whole profile, and only affects errors
+whose details are otherwise withheld. An exception an action raises is handled
+like an error it returns:
+
+- Rename `show_raised_errors?/1` to `show_raised_errors?/0` and drop its
+  argument. `error_handler/1` still gets the domain.
+- A profile that still defines `show_raised_errors?/1` isn't asked. With
+  `use AshRpc.Profile` the setting is then `false`, and the compiler warns if
+  the function has `@impl`. A profile with only `@behaviour AshRpc.Profile` must
+  define `show_raised_errors?/0`.
+- With the setting on, errors with an `AshRpc.Error` impl now keep their `type`,
+  `message` and `vars`: a policy error is `forbidden`, no longer `policy`.
+  Crashes and other unknown errors, errors without an impl, and errors whose
+  impl raises still show the exception's own message. That now includes crashes
+  inside an action, which a profile that answered per domain missed.
+- When an action raises, `error_handler/1` now gets the entrypoint's domain
+  instead of `nil`, the resource's `handle_rpc_error/2` runs too, and both get
+  the request's Ash context. A handler that drops errors it doesn't recognise
+  now drops these as well, which leaves the client an empty `errors` list.
+- `path` and `fields` of an Ash error an action raises now use the client names
+  of the action and resource, as for a returned one.
+
+### Breaking Changes:
+
+* errors: handle an exception an action raises with the request's domain by [@Torkan](https://github.com/Torkan)
+
+* profile: show raised errors profile-wide, only when otherwise withheld by [@Torkan](https://github.com/Torkan)
+
+
+
 ## [v0.4.0](https://github.com/ash-project/ash_rpc/compare/v0.3.0...v0.4.0) (2027-01-01)
 
 Error responses no longer carry text for developers by default, and an
