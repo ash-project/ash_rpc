@@ -441,6 +441,14 @@ defmodule AshRpc.NestedQueryScopeTest do
     end
   end
 
+  test "a through relationship is decorated with the read action its path ends in",
+       %{manifest: manifest} do
+    shelf = Enum.find(manifest.resources, &(&1.module == Shelf))
+
+    assert AshRpc.Manifest.Custom.relationship_read_action(shelf.relationships.through_reports) ==
+             :owned_by
+  end
+
   test "checking a request doesn't run the related read action's preparations",
        %{manifest: manifest} do
     params = %{

@@ -147,7 +147,8 @@ defmodule AshRpc.Manifest.Custom do
   @doc group: "Relationships"
   @doc """
   The read action of a many-cardinality relationship to an exposed resource:
-  the relationship's own, else the destination's primary read.
+  the relationship's own, else for a `through` path the last relationship's,
+  else the destination's primary read.
   """
   @spec relationship_read_action(Manifest.Relationship.t() | nil) :: atom() | nil
   def relationship_read_action(%Manifest.Relationship{custom: %{ash_rpc: %{read_action: a}}}),

@@ -361,8 +361,8 @@ defmodule AshRpc.Manifest.Decorator do
     if Ash.DataLayer.data_layer_can?(module, :expr_error), do: :error, else: :filter
   end
 
-  # Derived from the relationship's configured read_action, falling back to
-  # the destination's primary read. Decoration is the only moment that reads
+  # Derived from the read action Ash loads the relationship with, falling back
+  # to the destination's primary read. Decoration is the only moment that reads
   # Ash.Resource.Info; the runtime never does.
   defp decorate_relationships(%Manifest.Resource{module: module, relationships: rels}, ctx) do
     Map.new(rels, fn
@@ -386,7 +386,7 @@ defmodule AshRpc.Manifest.Decorator do
     ash_rel = Ash.Resource.Info.relationship(source_module, name)
 
     read_action_name =
-      (ash_rel && Map.get(ash_rel, :read_action)) ||
+      (ash_rel && configured_read_action(ash_rel)) ||
         case Ash.Resource.Info.primary_action(dest, :read) do
           nil -> nil
           action -> action.name
@@ -408,6 +408,18 @@ defmodule AshRpc.Manifest.Decorator do
   defp never_paged?(%{no_attributes?: true}), do: true
   defp never_paged?(%{manual: manual}) when not is_nil(manual), do: true
   defp never_paged?(_ash_rel), do: false
+
+  # As Ash: a `through` relationship without a read action of its own reads with
+  # the one of the relationship its path ends in.
+  defp configured_read_action(%{read_action: nil} = ash_rel),
+    do: last_relationship(ash_rel).read_action
+
+  defp configured_read_action(%{read_action: read_action}), do: read_action
+
+  defp last_relationship(%{through: path, source: source}) when is_list(path),
+    do: source |> Ash.Resource.Info.relationship(path) |> last_relationship()
+
+  defp last_relationship(ash_rel), do: ash_rel
 
   # ── types ─────────────────────────────────────────────────────────
 
